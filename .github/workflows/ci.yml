@@ -1,0 +1,45 @@
+name: CI
+
+on:
+  push:
+    branches: [master, main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: ruff check src tests scripts
+      - run: mypy --strict src
+
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      # Full gate: unit, db (constraints/migrations incl. RLS), integration,
+      # api, security (cross-tenant isolation), and the 100-concurrent-booking
+      # test — exactly one winner, zero deadlocks.
+      - run: pytest -q
+        env:
+          APP_ENV: test
+          APP_SECRET: ci-secret-32-bytes-random-change-me
+          DATABASE_URL: postgresql+asyncpg://app:app@localhost:5432/receptionist
+          REDIS_URL: redis://localhost:6379/0
+          VAPI_WEBHOOK_SECRET: ci-webhook-secret
+          ADMIN_API_SEED_KEY: ci-admin-key
+          APP_USER_PASSWORD: ci-app-user-password

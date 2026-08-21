@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Receptionist — Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <div id="login" class="login-card hidden">
+    <h1>Receptionist</h1>
+    <p class="sub">Clinic dashboard</p>
+    <form id="login-form">
+      <label class="radio-group">
+        <span><input type="radio" name="auth-mode" value="apikey" checked /> API key</span>
+        <span><input type="radio" name="auth-mode" value="jwt" /> JWT</span>
+      </label>
+      <label>
+        <span id="secret-label">Admin API key</span>
+        <input id="secret" type="password" autocomplete="off" placeholder="rcpt_…" required />
+      </label>
+      <button type="submit" id="login-btn">Sign in</button>
+      <p id="login-error" class="error hidden"></p>
+    </form>
+  </div>
+
+  <div id="app" class="hidden">
+    <header>
+      <h1>Receptionist</h1>
+      <nav>
+        <button class="tab active" data-tab="appointments">Appointments</button>
+        <button class="tab" data-tab="calls">Calls</button>
+        <button class="tab" data-tab="customers">Customers</button>
+        <button class="tab" data-tab="usage">Usage</button>
+        <button class="tab" data-tab="tools">Audit</button>
+      </nav>
+      <button id="logout" class="link">Sign out</button>
+    </header>
+
+    <main>
+      <section id="tab-appointments" class="tab-panel">
+        <div class="panel-head">
+          <h2>Appointments</h2>
+          <button id="refresh-appointments" class="secondary">Refresh</button>
+        </div>
+        <table>
+          <thead><tr><th>Time (IST)</th><th>Status</th><th>Code</th><th></th></tr></thead>
+          <tbody id="appointments-body"><tr><td colspan="4">Loading…</td></tr></tbody>
+        </table>
+      </section>
+
+      <section id="tab-calls" class="tab-panel hidden">
+        <div class="panel-head">
+          <h2>Calls</h2>
+          <button id="refresh-calls" class="secondary">Refresh</button>
+        </div>
+        <table>
+          <thead><tr><th>ID</th><th>Status</th><th></th></tr></thead>
+          <tbody id="calls-body"><tr><td colspan="3">Loading…</td></tr></tbody>
+        </table>
+        <pre id="transcript" class="transcript hidden"></pre>
+      </section>
+
+      <section id="tab-customers" class="tab-panel hidden">
+        <div class="panel-head">
+          <h2>Customers</h2>
+          <form id="customer-search" class="inline-form">
+            <input id="customer-phone" placeholder="Phone (e.g. +919876543210)" />
+            <button type="submit" class="secondary">Search</button>
+          </form>
+        </div>
+        <table>
+          <thead><tr><th>Name</th><th>Phone</th></tr></thead>
+          <tbody id="customers-body"><tr><td colspan="2">Loading…</td></tr></tbody>
+        </table>
+      </section>
+
+      <section id="tab-usage" class="tab-panel hidden">
+        <div class="panel-head"><h2>Usage</h2></div>
+        <div class="cards" id="usage-cards">
+          <div class="card"><div class="num" id="usage-minutes">—</div><div class="label">Call minutes</div></div>
+          <div class="card"><div class="num" id="usage-messages">—</div><div class="label">Messages</div></div>
+        </div>
+      </section>
+
+      <section id="tab-tools" class="tab-panel hidden">
+        <div class="panel-head"><h2>Recent tool executions</h2></div>
+        <table>
+          <thead><tr><th>Tool</th><th>Status</th></tr></thead>
+          <tbody id="tools-body"><tr><td colspan="2">Loading…</td></tr></tbody>
+        </table>
+      </section>
+    </main>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

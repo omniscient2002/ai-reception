@@ -1,0 +1,212 @@
+"""Exotel AgentStream WebSocket endpoint (doc §18), served by the API on :8000.
+
+Exotel opens  wss://<host>/agentstream  and streams bidirectional PCM audio.
+This reuses the existing ngrok tunnel, so no extra port/endpoint is needed.
+"""
+import asyncio
+import base64
+import json
+import re
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from sqlalchemy import select
+
+from receptionist.adapters.stt.sarvam import SarvamSTTAdapter
+from receptionist.adapters.tts.sarvam import SarvamTTSAdapter
+from receptionist.adapters.voice.exotel.agentstream import AgentStreamSession
+from receptionist.api.deps import redis_dependency, rls_uow_factory, session_factory
+from receptionist.composition import build_agent
+from receptionist.config import Settings, get_settings
+from receptionist.conversation.tools.router import execute_tool as execute_tool_router
+from receptionist.conversation.tools.schemas import ToolContext
+from receptionist.infrastructure.db.models import (
+    Agent,
+    Call,
+    Conversation,
+    PhoneNumber,
+)
+from receptionist.logging import get_logger
+
+logger = get_logger()
+
+router = APIRouter()
+
+def _build_policy(settings: Settings) -> str:
+    now_ist = datetime.now(UTC).astimezone(ZoneInfo(settings.ist_tz))
+    today = now_ist.date().isoformat()
+    weekday = now_ist.strftime("%A")
+    return (
+        "You are Asha, a warm and concise dental clinic receptionist. "
+        "Speak short spoken sentences in the caller's language. "
+        f"Today's date is {today} ({weekday}). "
+        "To book an appointment: ask which service, then which day, then you MUST "
+        "call the check_availability tool to get real slots — never make up times. "
+        "Read up to three offered slots aloud. After the caller picks one, ask for "
+        "their name and call book_appointment, copying service_id, doctor_id, "
+        "start_at and slot_hold_token EXACTLY from the chosen offer. Never invent "
+        "or convert dates, ids or tokens. If check_availability returns no offers, "
+        "offer the next_available date. Say an appointment is confirmed ONLY after "
+        "book_appointment returns status success; otherwise say you are checking."
+    )
+
+
+def _to_e164(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    digits = re.sub(r"\D", "", raw)
+    if not digits:
+        return None
+    if digits.startswith("0"):
+        digits = digits.lstrip("0") or "0"
+    if len(digits) == 10:
+        return "+91" + digits
+    if digits.startswith("91") and len(digits) == 12:
+        return "+" + digits
+    return "+" + digits
+
+
+async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Settings,
+                                    start: dict[str, Any]) -> tuple[Any, Any] | None:
+    """Resolve tenant from the Exotel destination number (server-derived, never
+    from caller input) and wire a tool executor backed by RLS. Returns
+    (execute_tool, redis) or None when resolution fails (speech-only fallback)."""
+    dest = _to_e164(start.get("to"))
+    caller = _to_e164(start.get("from"))
+
+    resolved_business_id: uuid.UUID | None = None
+    async with session_factory()() as owner:
+        phone = None
+        if dest:
+            phone = (await owner.execute(select(PhoneNumber).where(
+                PhoneNumber.number_e164 == dest, PhoneNumber.status == "active",
+            ))).scalars().first()
+        if phone is None:
+            phone = (await owner.execute(select(PhoneNumber).where(
+                PhoneNumber.status == "active",
+            ))).scalars().first()
+        if phone is None:
+            logger.warning("agentstream_no_number", dest=dest)
+            return None
+        tenant_id = uuid.UUID(str(phone.tenant_id))
+        if phone.business_id:
+            resolved_business_id = uuid.UUID(str(phone.business_id))
+
+    async with rls_uow_factory(tenant_id) as tx:
+        agent_stmt = select(Agent).where(Agent.tenant_id == tenant_id, Agent.status == "active")
+        if resolved_business_id is not None:
+            agent_stmt = agent_stmt.where(Agent.business_id == resolved_business_id)
+        agent = (await tx.session.execute(agent_stmt)).scalars().first()
+        if agent is None:
+            logger.warning("agentstream_no_agent", tenant_id=str(tenant_id))
+            return None
+        business_id = uuid.UUID(str(agent.business_id))
+        agent_id = uuid.UUID(str(agent.id))
+        conversation = Conversation(tenant_id=tenant_id, agent_id=agent_id, channel="phone")
+        tx.session.add(conversation)
+        await tx.session.flush()
+        conversation_id = uuid.UUID(str(conversation.id))
+        call = Call(
+            tenant_id=tenant_id, conversation_id=conversation_id, agent_id=agent_id,
+            provider="exotel", provider_call_id=session._stream_sid,
+            caller_phone_e164=caller, started_at=datetime.now(UTC),
+        )
+        tx.session.add(call)
+        await tx.session.flush()
+        call_id = uuid.UUID(str(call.id))
+
+    redis = redis_dependency()
+
+    async def execute_tool(tool_name: str, raw_args: dict[str, Any]) -> Any:
+        context = ToolContext(
+            tenant_id=tenant_id, agent_id=agent_id, business_id=business_id,
+            call_id=call_id, conversation_id=conversation_id,
+            caller_phone_e164=caller, now_utc=datetime.now(UTC),
+        )
+        return await execute_tool_router(
+            ctx=context, tool_name=tool_name, raw_args=raw_args,
+            uow_factory=lambda: rls_uow_factory(tenant_id),
+            redis=redis, settings=settings,
+        )
+
+    return execute_tool, redis
+
+@router.websocket("/agentstream")
+async def agentstream_ws(ws: WebSocket) -> None:
+    await ws.accept()
+    settings = get_settings()
+    agent = build_agent(settings)
+    if agent is None or not settings.sarvam_api_key:
+        await ws.close(code=1011, reason="agent not configured")
+        return
+
+    sar_key = settings.sarvam_api_key.get_secret_value()
+    session = AgentStreamSession(
+        agent=agent,
+        stt=SarvamSTTAdapter(api_key=sar_key, model=settings.sarvam_stt_model),
+        tts=SarvamTTSAdapter(api_key=sar_key, model=settings.sarvam_tts_model,
+                             voice=settings.sarvam_voice),
+        policy=_build_policy(settings),
+        language=settings.livekit_language,
+        sample_rate=16000,
+    )
+
+    turn_queue: asyncio.Queue[None] = asyncio.Queue()
+
+    async def _turn_worker() -> None:
+        while True:
+            await turn_queue.get()
+            logger.info("agentstream_turn_trigger", stream_sid=session._stream_sid,
+                        buffered_bytes=session.buffered_bytes())
+            pcm = await session.process_turn()
+            if pcm:
+                logger.info("agentstream_outbound", stream_sid=session._stream_sid,
+                            audio_bytes=len(pcm))
+                await ws.send_text(session.outgoing_media(pcm))
+
+    worker: asyncio.Task[None] | None = None
+    redis_client: Any | None = None
+    logger.info("agentstream_connected", peer=str(ws.client.host) if ws.client else None)
+    try:
+        while True:
+            raw = await ws.receive_text()
+            try:
+                ev = json.loads(raw)
+            except (ValueError, TypeError):
+                continue
+            etype = ev.get("event")
+            if etype == "start":
+                session.on_start(ev.get("start", {}))
+                resolved = await _resolve_tenant_and_setup(session, settings, ev.get("start", {}))
+                if resolved is not None:
+                    executor, redis_client = resolved
+                    session.set_tool_executor(executor)
+                    logger.info("agentstream_tenant_resolved", stream_sid=session._stream_sid)
+            elif etype == "media":
+                media = ev.get("media") or {}
+                try:
+                    payload = base64.b64decode(media["payload"])
+                except (KeyError, TypeError, ValueError):
+                    logger.warning(
+                        "agentstream_media_unexpected", stream_sid=session._stream_sid,
+                        media_keys=sorted(media.keys()) if isinstance(media, dict) else None,
+                    )
+                    continue
+                if session.on_media(payload):
+                    if worker is None or worker.done():
+                        worker = asyncio.create_task(_turn_worker())
+                    turn_queue.put_nowait(None)
+            elif etype == "stop":
+                logger.info("agentstream_stopped", stream_sid=session._stream_sid,
+                            reason=(ev.get("stop") or {}).get("reason"))
+                break
+    except WebSocketDisconnect:
+        logger.info("agentstream_disconnected", stream_sid=session._stream_sid)
+    finally:
+        if worker is not None:
+            worker.cancel()
+        if redis_client is not None:
+            await redis_client.close()
