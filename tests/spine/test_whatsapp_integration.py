@@ -14,7 +14,8 @@ from spine.adapters.effects.whatsapp import WhatsAppAdapter
 from spine.domain.effects import EffectDefinition, EffectId
 from spine.infra.dispatcher import Dispatcher
 from spine.infra.effects_repo import EffectAttemptRepository, EffectStateRepository
-from spine.infra.models import EffectStateRow, OutboxEventRow
+from spine.infra.integrations import SqlIntegrationConfigRepository
+from spine.infra.models import EffectStateRow, IntegrationConfigRow, OutboxEventRow
 from spine.infra.reconcile import Reconciler
 
 BASE = "https://graph.facebook.com/v21.0"
@@ -28,10 +29,17 @@ class _Credentials:
 
 
 async def _seed_event(spine_session_factory) -> uuid4:
+    """Seed the event plus its tenant's trusted WhatsApp integration config.
+
+    The account id is resolved server-side from the config (account "12345"), not from the
+    event payload — mirroring the trusted materialization flow.
+    """
+    tenant_id = uuid4()
     async with spine_session_factory() as s:
-        event = OutboxEventRow(tenant_id=uuid4(), event_type="BookingCreated",
-                               payload={"to": "+919999999999", "confirmation_code": "DM-1", "account_id": "12345"})
+        event = OutboxEventRow(tenant_id=tenant_id, event_type="BookingCreated",
+                               payload={"to": "+919999999999", "confirmation_code": "DM-1"})
         s.add(event)
+        s.add(IntegrationConfigRow(tenant_id=tenant_id, provider="whatsapp", account_id="12345"))
         await s.commit()
         return event.id
 
@@ -45,8 +53,10 @@ async def _status(spine_session_factory, effect_key: str) -> str:
 def _build(spine_session_factory, adapter):
     states = EffectStateRepository(spine_session_factory)
     attempts = EffectAttemptRepository(spine_session_factory)
+    integrations = SqlIntegrationConfigRepository(spine_session_factory)
     dispatcher = Dispatcher(states, attempts, RoutingEffectHandler({"whatsapp": adapter}),
-                            MANIFEST, spine_session_factory, now=lambda: datetime.now(UTC))
+                            MANIFEST, spine_session_factory, now=lambda: datetime.now(UTC),
+                            integrations=integrations)
     reconciler = Reconciler(states, attempts, RoutingEffectObserver({"whatsapp": adapter}),
                             now=lambda: datetime.now(UTC), backoff_seconds=0)
     return dispatcher, reconciler

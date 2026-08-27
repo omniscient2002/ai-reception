@@ -56,6 +56,33 @@ class EffectStateRepository:
             )
             await session.commit()
 
+    async def ensure_failed(self, intent: EffectIntent, *, reason: str) -> None:
+        """Materialize an effect that cannot be bound to a trusted account as terminal FAILED.
+
+        Missing/revoked/cross-tenant integration config is a *materialization* failure: the
+        effect must never be dispatched (status != PENDING), and the reason is recorded on the
+        state row for audit. Idempotent (no-op if the effect already exists).
+        """
+        async with self._factory() as session:
+            await session.execute(
+                pg_insert(EffectStateRow)
+                .values(
+                    effect_key=intent.effect_id.key,
+                    tenant_id=intent.tenant_id,
+                    event_id=intent.event_id,
+                    effect_type=intent.effect_type,
+                    provider=intent.provider,
+                    provider_idempotency_key=intent.provider_idempotency_key,
+                    account_id=None,
+                    desired_outcome=intent.desired_outcome,
+                    payload=intent.payload,
+                    status=FAILED,
+                    last_error=reason,
+                )
+                .on_conflict_do_nothing(index_elements=["effect_key"])
+            )
+            await session.commit()
+
     async def claim(self, effect_key: str, worker: str, now: datetime, lease_seconds: int = 30) -> EffectStateRow | None:
         """Atomically claim a PENDING effect (fencing). Returns the claimed state, or None."""
         token = uuid.uuid4().hex
@@ -215,6 +242,49 @@ class EffectStateRepository:
                 .values(status=ESCALATED, escalated_at=now)
             )
             await session.commit()
+
+    async def find_by_reference(self, tenant_id: uuid.UUID, provider: str, account_id: str | None, reference: str) -> EffectStateRow | None:
+        """Correlate a provider resource reference (message/order id) to its effect.
+
+        Scoped by the server-derived tenant + provider + account, and matched on the immutable
+        provider reference captured in the effect's attempts. Returns ``None`` when no effect
+        belongs to this authenticated origin + resource.
+        """
+        async with self._factory() as session:
+            return (await session.execute(
+                select(EffectStateRow)
+                .join(EffectAttemptRow, EffectAttemptRow.effect_key == EffectStateRow.effect_key)
+                .where(
+                    EffectStateRow.tenant_id == tenant_id,
+                    EffectStateRow.provider == provider,
+                    EffectStateRow.account_id == account_id,
+                    EffectAttemptRow.provider_reference == reference,
+                )
+                .limit(1)
+            )).scalars().first()
+
+    async def settle_external(self, effect_key: str, *, to_status: str, now: datetime) -> bool:
+        """Monotonic ``PENDING_EXTERNAL → terminal`` transition driven by an external event.
+
+        Fires only while the effect is still ``PENDING_EXTERNAL``, so a terminal state is never
+        regressed by a stale or replayed event (``FAILED→SUCCESS``, ``SUCCESS→FAILED``, and
+        ``DRIFT→SUCCESS`` are all impossible). Returns ``True`` iff the transition was applied.
+        """
+        values: dict[str, Any] = {"status": to_status, "next_retry_at": None}
+        if to_status == ESCALATED:
+            values["escalated_at"] = now
+        async with self._factory() as session:
+            result = await session.execute(
+                update(EffectStateRow)
+                .where(
+                    EffectStateRow.effect_key == effect_key,
+                    EffectStateRow.status == PENDING_EXTERNAL,
+                )
+                .values(**values)
+                .returning(EffectStateRow.effect_key)
+            )
+            await session.commit()
+            return result.first() is not None
 
 
 class EffectAttemptRepository:

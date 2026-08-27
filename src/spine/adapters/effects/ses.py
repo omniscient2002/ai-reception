@@ -90,6 +90,9 @@ class SesAdapter:
             message_id = (response.json() or {}).get("MessageId")
             # 200 = accepted, not delivered → ACCEPTED (never SUCCEEDED)
             return EffectResult(intent.effect_id, EffectStatus.ACCEPTED, provider_reference=message_id)
+        if response.status_code == 429:  # rate limit is transient → retry, do not drop the effect
+            self._record_failure(key)
+            raise RetryableEffectError(f"ses rate limited: {response.status_code}")
         if 400 <= response.status_code < 500:
             raise NonRetryableEffectError(f"ses rejected the request: {response.status_code}")
         if response.status_code >= 500:

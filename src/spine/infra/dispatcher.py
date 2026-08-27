@@ -35,6 +35,7 @@ from spine.infra.effects_repo import (
 )
 from spine.infra.models import EffectStateRow, OutboxEventRow
 from spine.ports.effects import SideEffectHandler
+from spine.ports.integrations import IntegrationConfigRepository
 
 
 class Dispatcher:
@@ -49,6 +50,7 @@ class Dispatcher:
         now: Callable[[], datetime] | None = None,
         lease_seconds: int = 30,
         retry_backoff_seconds: int = 1,
+        integrations: IntegrationConfigRepository | None = None,
     ) -> None:
         self._states = states
         self._attempts = attempts
@@ -59,9 +61,17 @@ class Dispatcher:
         self._now = now or (lambda: datetime.now(UTC))
         self._lease_seconds = lease_seconds
         self._retry_backoff = retry_backoff_seconds
+        self._integrations = integrations
 
     async def materialize(self, limit: int = 100) -> int:
-        """Derive effect intents from PENDING outbox events (idempotent)."""
+        """Derive effect intents from PENDING outbox events (idempotent).
+
+        When an ``IntegrationConfigRepository`` is wired, each effect's account is resolved
+        from the tenant's trusted integration config (keyed on the server-derived tenant and
+        the manifest-declared provider). A missing, revoked, or cross-tenant integration
+        materializes the effect as terminal FAILED — never dispatched. The payload's
+        ``account_id`` is never trusted.
+        """
         async with self._events_factory() as session:
             rows = (await session.execute(
                 select(OutboxEventRow).where(OutboxEventRow.status == "PENDING").limit(limit)
@@ -69,6 +79,7 @@ class Dispatcher:
         count = 0
         for event in rows:
             for definition in self._manifest.get(event.event_type, ()):
+                account_id, reason = await self._resolve_account(event.tenant_id, definition.provider)
                 intent = EffectIntent.derive(
                     event_id=event.id,
                     event_type=event.event_type,
@@ -76,11 +87,31 @@ class Dispatcher:
                     payload=event.payload,
                     definition=definition,
                     now=self._now(),
+                    account_id=account_id,
                 )
-                await self._states.ensure(intent)
+                if reason is not None:
+                    await self._states.ensure_failed(intent, reason=reason)
+                else:
+                    await self._states.ensure(intent)
                 count += 1
             await self._mark_materialized(event.id)
         return count
+
+    async def _resolve_account(self, tenant_id: UUID, provider: str) -> tuple[str | None, str | None]:
+        """Resolve the account_id for (tenant, provider), or a fail-safe reason.
+
+        Returns ``(account_id, reason)`` where exactly one is non-None. With no resolver wired
+        the account is left unbound (``None`` → "primary"); with a resolver, resolution is
+        authoritative and any failure to resolve fails safely.
+        """
+        if self._integrations is None:
+            return None, None
+        config = await self._integrations.find(tenant_id, provider)
+        if config is None:
+            return None, f"no integration configured for provider {provider!r}"
+        if not config.enabled:
+            return None, f"integration {config.integration_id!r} for provider {provider!r} is disabled"
+        return config.account_id, None
 
     async def dispatch(self, limit: int = 100) -> int:
         due = await self._states.poll_dispatchable(self._now(), limit)

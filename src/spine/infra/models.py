@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Index, MetaData, String, text
+from sqlalchemy import DateTime, Index, LargeBinary, MetaData, String, text
 from sqlalchemy.dialects.postgresql import JSONB, TSTZRANGE, UUID, ExcludeConstraint
 from sqlalchemy.dialects.postgresql.ranges import Range
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -63,6 +63,28 @@ class OutboxEventRow(SpineBase):
     event_type: Mapped[str] = mapped_column(String(64))
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     status: Mapped[str] = mapped_column(String(16), server_default="PENDING")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class IntegrationConfigRow(SpineBase):
+    """Tenant-owned integration config: the trusted provider → account binding.
+
+    One integration per (tenant, provider). The ``account_id`` here is the authority for an
+    effect's ``ProviderAccountRef`` — materialization resolves it server-side and never reads
+    an account id from an event payload. RLS-scoped (see ``infra/rls.py``); credentials are
+    NOT stored here (they live behind the ``CredentialResolver``).
+    """
+
+    __tablename__ = "spine_integration_configs"
+    __table_args__ = (
+        Index("uq_spine_integration_tenant_provider", "tenant_id", "provider", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    provider: Mapped[str] = mapped_column(String(64))
+    account_id: Mapped[str] = mapped_column(String(128))
+    enabled: Mapped[bool] = mapped_column(server_default=text("true"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
 
 
@@ -162,3 +184,35 @@ class EffectAttemptRow(SpineBase):
     detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     error: Mapped[str | None] = mapped_column(String(512))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+
+
+class WebhookInboxRow(SpineBase):
+    """Durable inbound webhook inbox (replayable, deduplicated, tenant-safe).
+
+    A webhook is accepted here only after its origin (tenant + provider account) and identity
+    (provider event id) are proven by signature verification. Deduplication is enforced by the
+    unique index on ``(provider, account_id, event_id)`` — provider event ids are NOT assumed
+    globally unique across accounts. RLS-scoped (see ``infra/rls.py``).
+    """
+
+    __tablename__ = "spine_webhook_inbox"
+    __table_args__ = (
+        Index("uq_webhook_inbox_provider_account_event", "provider", "account_id", "event_id", unique=True),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    provider: Mapped[str] = mapped_column(String(64))
+    account_id: Mapped[str] = mapped_column(String(128))
+    event_id: Mapped[str] = mapped_column(String(255))
+    event_type: Mapped[str] = mapped_column(String(64))
+    raw_body: Mapped[bytes] = mapped_column(LargeBinary)
+    status: Mapped[str] = mapped_column(String(32), server_default="RECEIVED")
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    worker: Mapped[str | None] = mapped_column(String(64))
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    correlation: Mapped[str | None] = mapped_column(String(255))
+    error: Mapped[str | None] = mapped_column(String(512))
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()"))

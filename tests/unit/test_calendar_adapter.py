@@ -88,6 +88,15 @@ async def test_5xx_is_retryable() -> None:
 
 @respx.mock
 @pytest.mark.asyncio
+async def test_429_rate_limit_is_retryable_not_terminal() -> None:
+    intent = _intent()
+    respx.post(URL).mock(return_value=httpx.Response(429))
+    with pytest.raises(RetryableEffectError):
+        await _adapter().handle(intent)
+
+
+@respx.mock
+@pytest.mark.asyncio
 async def test_409_already_exists_is_not_blind_success() -> None:
     intent = _intent()
     respx.post(URL).mock(return_value=httpx.Response(409))

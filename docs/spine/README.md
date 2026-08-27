@@ -152,7 +152,36 @@ These are the *real* defects — each with a regression test.
    status transitions; outbox needs status updates) — only `spine_action_executions` is.
 4. Lease duration vs long-running actions needs heartbeat/renewal when external effects arrive.
 
-## 11. What's next
+## 11. Provider adapters (Phases 2a–2d)
+
+Four provider adapters implement the generic `SideEffectHandler`/`EffectObserver` ports, each
+declared by an operation-scoped `ProviderCapabilities` entry (`domain/effects.py`) and wired
+through `RoutingEffectHandler`/`RoutingEffectObserver`:
+
+| Provider | Effect | Idempotency | Reconciliation | async acceptance |
+|---|---|---|---|---|
+| Google Calendar (`google_calendar.py`) | `calendar.sync` | PARTIAL (client event id) | STRONG (fetch by id, effectKey match) | no |
+| WhatsApp (`whatsapp.py`) | `whatsapp.send` | NONE | NONE (push-only) | yes |
+| SES (`ses.py`) | `email.send` | NONE | PARTIAL (`GetMessageInsights`) | yes |
+| Razorpay (`razorpay.py`) | `payment.request` | PARTIAL (`receipt`) | STRONG (fetch by id *or* receipt) | yes |
+
+Razorpay is the high-risk one: the `receipt` is Razorpay's idempotency key (a duplicate create
+is rejected → UNKNOWN → reconcile, never blind-success), reconciliation re-verifies the
+**monetary invariants** (amount + currency; mismatch = DRIFT) plus an `effectKey` note for audit
+tie-back, and an order is `DONE` only when the provider reports `status=paid` — never fabricated.
+
+## 12. Integration-config materialization (Phase 2e)
+
+Account binding is **server-derived**, never caller/payload-supplied. A tenant-owned
+`spine_integration_configs` row (`tenant_id, provider → account_id, enabled`) is the authority.
+During materialization the dispatcher resolves `ProviderAccountRef.account_id` from
+`IntegrationConfigRepository.find(tenant_id, provider)` — keyed on the event's server-derived
+tenant and the manifest's provider — and `EffectIntent.derive` no longer reads an `account_id`
+from the payload. A missing, revoked, wrong-provider, or cross-tenant integration materializes
+the effect as terminal `FAILED` (never dispatched). Credentials remain behind the
+`CredentialResolver`, never in intents/payloads/results/errors.
+
+## 13. What's next
 
 1. **AI runtime** — the deterministic router + `LLMProvider` port + `ConversationAgent` (in progress)
    so text/speech becomes a `Proposal` into this already-proven spine.
@@ -160,3 +189,6 @@ These are the *real* defects — each with a regression test.
    `ExecutionState` machine for recovery.
 3. **Wire the voice prototype through the spine** (strangler-fig completion).
 4. **Templates / channels / workflows** — horizontal expansion as data.
+
+The current continuation state (phases done, frozen vs ready-to-freeze, and the exact next task)
+lives in `docs/spine/HANDOFF.md` — that file is authoritative over this section.

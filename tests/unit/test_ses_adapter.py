@@ -88,6 +88,14 @@ async def test_5xx_is_retryable() -> None:
 
 @respx.mock
 @pytest.mark.asyncio
+async def test_429_rate_limit_is_retryable_not_terminal() -> None:
+    respx.post(POST_URL).mock(return_value=httpx.Response(429))
+    with pytest.raises(RetryableEffectError):
+        await _adapter().handle(_intent())
+
+
+@respx.mock
+@pytest.mark.asyncio
 async def test_reconcile_delivery_is_match() -> None:
     respx.get(f"{BASE}/v2/email/insights/msg-123").mock(return_value=httpx.Response(200, json={
         "Insights": [{"Events": [{"Type": "SEND"}, {"Type": "DELIVERY"}]}],

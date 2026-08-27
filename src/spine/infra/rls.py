@@ -25,7 +25,8 @@ GUC = "NULLIF(current_setting('app.tenant_id', true), '')::uuid"
 # Tenant-scoped tables. Global infrastructure tables (execution_claims, aggregate_versions)
 # are coordination tables and are intentionally NOT RLS-scoped.
 TENANT_TABLES = ["spine_bookings", "spine_outbox_events", "spine_action_executions",
-                 "spine_effect_state", "spine_effect_attempts"]
+                 "spine_effect_state", "spine_effect_attempts", "spine_integration_configs",
+                 "spine_webhook_inbox"]
 
 
 async def enable_rls(conn: AsyncConnection) -> None:

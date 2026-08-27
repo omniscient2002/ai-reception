@@ -49,7 +49,7 @@ async def spine_rls_session_factory(spine_engine: AsyncEngine):
 @pytest_asyncio.fixture
 async def spine_session(spine_engine: AsyncEngine):
     async with async_sessionmaker(spine_engine, expire_on_commit=False)() as session:
-        await session.execute(text("TRUNCATE TABLE spine_bookings, spine_outbox_events, spine_action_executions, spine_execution_claims, spine_aggregate_versions"))
+        await session.execute(text("TRUNCATE TABLE spine_bookings, spine_outbox_events, spine_action_executions, spine_execution_claims, spine_aggregate_versions, spine_effect_state, spine_effect_attempts, spine_integration_configs, spine_webhook_inbox"))
         await session.commit()
         yield session
         await session.rollback()
@@ -58,6 +58,6 @@ async def spine_session(spine_engine: AsyncEngine):
 @pytest_asyncio.fixture
 async def spine_session_factory(spine_engine: AsyncEngine):
     async with async_sessionmaker(spine_engine, expire_on_commit=False)() as session:
-        await session.execute(text("TRUNCATE TABLE spine_bookings, spine_outbox_events, spine_action_executions, spine_execution_claims, spine_aggregate_versions"))
+        await session.execute(text("TRUNCATE TABLE spine_bookings, spine_outbox_events, spine_action_executions, spine_execution_claims, spine_aggregate_versions, spine_effect_state, spine_effect_attempts, spine_integration_configs, spine_webhook_inbox"))
         await session.commit()
     yield make_session_factory(spine_engine)

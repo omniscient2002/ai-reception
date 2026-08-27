@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -65,6 +66,22 @@ async def test_success_dispatches_each_effect_once(spine_session_factory) -> Non
     await dispatcher.dispatch()
     assert provider.applied_count == 3
     for key in await _effect_keys(spine_session_factory, event_id):
+        assert await _status(spine_session_factory, key) == "DONE"
+
+
+@pytest.mark.asyncio
+async def test_concurrent_dispatch_claims_each_effect_once(spine_session_factory) -> None:
+    """20 concurrent dispatchers must not double-dispatch an effect (DB fencing)."""
+    event_id = await _seed_event(spine_session_factory)
+    provider = FakeEffectProvider()
+    dispatcher = _dispatcher(spine_session_factory, provider, lambda: datetime.now(UTC))
+    await dispatcher.materialize()
+
+    await asyncio.gather(*[dispatcher.dispatch() for _ in range(20)])
+
+    assert provider.applied_count == 3  # 3 effects, each applied exactly once
+    for key in await _effect_keys(spine_session_factory, event_id):
+        assert provider.attempt_log.count(key) == 1
         assert await _status(spine_session_factory, key) == "DONE"
 
 

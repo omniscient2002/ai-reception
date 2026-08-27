@@ -113,6 +113,9 @@ class GoogleCalendarAdapter:
         if response.status_code == 409:  # already exists → verify, do not blind-success
             return EffectResult(intent.effect_id, EffectStatus.UNKNOWN, provider_reference=event_id,
                                 detail={"reason": "event id already exists"})
+        if response.status_code == 429:  # rate limit is transient → retry, do not drop the effect
+            self._record_failure(key)
+            raise RetryableEffectError(f"calendar rate limited: {response.status_code}")
         if 400 <= response.status_code < 500:
             raise NonRetryableEffectError(f"calendar rejected the request: {response.status_code}")
         if response.status_code >= 500:

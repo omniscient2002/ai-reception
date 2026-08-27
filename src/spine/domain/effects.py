@@ -100,6 +100,22 @@ class ProviderAccountRef:
 
 
 @dataclass(frozen=True)
+class IntegrationConfig:
+    """Trusted, tenant-owned binding of a provider to a concrete account.
+
+    This is the server-side authority for *which* account an effect is bound to: the
+    ``account_id`` used in a ``ProviderAccountRef`` is resolved from here during
+    materialization, never from an effect payload or a caller-supplied ``EffectIntent``.
+    """
+
+    integration_id: UUID
+    tenant_id: UUID
+    provider: str
+    account_id: str
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
 class EffectIntent:
     """What external effect we are trying to perform (logical intent, not an attempt)."""
 
@@ -135,9 +151,8 @@ class EffectIntent:
         payload_fingerprint = hashlib.sha256(
             repr(sorted(payload.items())).encode()
         ).hexdigest()
-        if account_id is None:
-            raw = payload.get("account_id")
-            account_id = str(raw) if raw is not None else None
+        # account_id is NEVER read from the payload: it is resolved server-side from the
+        # tenant's trusted IntegrationConfig during materialization and passed explicitly.
         # Provider-facing idempotency identity: stable for this (provider, effect), so a
         # provider retry of the same effect carries the same key.
         provider_key = IdempotencyIdentity(
@@ -257,10 +272,23 @@ SES_CAPABILITIES: dict[str, ProviderCapabilities] = {
     ),
 }
 
+# Razorpay order creation: the `receipt` field is Razorpay's idempotency key (a duplicate
+# create is *rejected*, not replayed → PARTIAL), and an order can be re-fetched by receipt
+# (client-derived) or by id, so reconciliation is STRONG even after a lost create response.
+RAZORPAY_CAPABILITIES: dict[str, ProviderCapabilities] = {
+    "payment.request": ProviderCapabilities(
+        idempotency=IdempotencyLevel.PARTIAL,
+        reconciliation=ReconciliationLevel.STRONG,
+        lookup_key=LookupKeyKind.CLIENT_DERIVED,
+        async_acceptance=True,
+    ),
+}
+
 PROVIDER_CAPABILITIES: dict[str, dict[str, ProviderCapabilities]] = {
     "calendar": CALENDAR_CAPABILITIES,
     "whatsapp": WHATSAPP_CAPABILITIES,
     "email": SES_CAPABILITIES,
+    "razorpay": RAZORPAY_CAPABILITIES,
 }
 
 

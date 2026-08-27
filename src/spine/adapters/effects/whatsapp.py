@@ -12,6 +12,10 @@ Degraded-guarantee provider (verified against current Meta docs):
 
 from __future__ import annotations
 
+import hashlib
+import hmac
+import json
+from collections.abc import Mapping
 from typing import Any
 
 import httpx
@@ -22,12 +26,15 @@ from spine.domain.effects import (
     EffectResult,
     EffectStatus,
     NonRetryableEffectError,
+    ProviderAccountRef,
     ReconciliationOutcome,
     ReconciliationVerdict,
     RetryableEffectError,
 )
+from spine.domain.webhooks import ExternalEvent, ExternalOutcome, VerifiedWebhook, WebhookRejected
 from spine.infra.http import CircuitBreaker
 from spine.ports.credentials import CredentialResolver
+from spine.ports.integrations import IntegrationConfigRepository
 
 
 def _message_body(intent: EffectIntent) -> dict[str, Any]:
@@ -90,6 +97,9 @@ class WhatsAppAdapter:
             wamid = messages[0].get("id") if messages else None
             # 200 = accepted, NOT delivered → ACCEPTED (never SUCCEEDED)
             return EffectResult(intent.effect_id, EffectStatus.ACCEPTED, provider_reference=wamid)
+        if response.status_code == 429:  # rate limit is transient → retry, do not drop the effect
+            self._record_failure(key)
+            raise RetryableEffectError(f"whatsapp rate limited: {response.status_code}")
         if 400 <= response.status_code < 500:
             raise NonRetryableEffectError(f"whatsapp rejected the request: {response.status_code}")
         if response.status_code >= 500:
@@ -108,3 +118,126 @@ class WhatsAppAdapter:
     def _record_success(self, key: str) -> None:
         if self._breaker is not None:
             self._breaker.record_success(key)
+
+
+# --- webhook ingestion (Phase 3): verify + normalize ---
+
+_WHATSAPP_OUTCOMES = {
+    "delivered": ExternalOutcome.SUCCEEDED,
+    "read": ExternalOutcome.SUCCEEDED,
+    "failed": ExternalOutcome.FAILED,
+    "sent": ExternalOutcome.PENDING,
+}
+
+
+def _parse_json(raw_body: bytes) -> dict[str, Any]:
+    try:
+        data = json.loads(raw_body)
+    except (ValueError, TypeError) as exc:
+        raise WebhookRejected("malformed webhook body") from exc
+    if not isinstance(data, dict):
+        raise WebhookRejected("webhook body is not an object")
+    return data
+
+
+def _status_value(body: dict[str, Any]) -> dict[str, Any] | None:
+    entries = body.get("entry")
+    if not isinstance(entries, list):
+        return None
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        changes = entry.get("changes")
+        if not isinstance(changes, list):
+            continue
+        for change in changes:
+            if not isinstance(change, dict):
+                continue
+            value = change.get("value")
+            if isinstance(value, dict) and isinstance(value.get("statuses"), list):
+                return value
+    return None
+
+
+def _phone_number_id(body: dict[str, Any]) -> str | None:
+    value = _status_value(body)
+    if value is None:
+        return None
+    metadata = value.get("metadata")
+    if not isinstance(metadata, dict):
+        return None
+    raw = metadata.get("phone_number_id")
+    return raw if isinstance(raw, str) else None
+
+
+def _whatsapp_message_id(body: dict[str, Any]) -> str | None:
+    value = _status_value(body)
+    if value is None:
+        return None
+    statuses = value.get("statuses") or []
+    if not statuses or not isinstance(statuses[0], dict):
+        return None
+    raw = statuses[0].get("id")
+    return raw if isinstance(raw, str) else None
+
+
+def _whatsapp_status(body: dict[str, Any]) -> str | None:
+    value = _status_value(body)
+    if value is None:
+        return None
+    statuses = value.get("statuses") or []
+    if not statuses or not isinstance(statuses[0], dict):
+        return None
+    raw = statuses[0].get("status")
+    return raw if isinstance(raw, str) else None
+
+
+def _hmac_sha256_hex(secret: str, raw_body: bytes) -> str:
+    return hmac.new(secret.encode(), raw_body, hashlib.sha256).hexdigest()
+
+
+class WhatsAppWebhookVerifier:
+    """Verify ``X-Hub-Signature-256`` against each configured WhatsApp account's app secret.
+
+    The (tenant, account) origin is resolved from the *authenticated* integration whose secret
+    verifies — never from the body. The body's ``phone_number_id`` is used only to disambiguate
+    which account's secret to try.
+    """
+
+    def __init__(self, integrations: IntegrationConfigRepository, credentials: CredentialResolver) -> None:
+        self._integrations = integrations
+        self._credentials = credentials
+
+    async def verify(self, headers: Mapping[str, str], raw_body: bytes) -> VerifiedWebhook:
+        signature = headers.get("X-Hub-Signature-256", "")
+        if not signature.startswith("sha256="):
+            raise WebhookRejected("missing X-Hub-Signature-256")
+        expected = signature[len("sha256="):]
+        body = _parse_json(raw_body)
+        phone_number_id = _phone_number_id(body)
+        if phone_number_id is None:
+            raise WebhookRejected("missing phone_number_id")
+        for config in await self._integrations.list_enabled("whatsapp"):
+            if config.account_id != phone_number_id:
+                continue
+            secret = self._credentials.resolve(ProviderAccountRef("whatsapp", config.tenant_id, config.account_id))
+            if secret is None:
+                continue
+            if hmac.compare_digest(_hmac_sha256_hex(secret, raw_body), expected):
+                message_id = _whatsapp_message_id(body)
+                status = _whatsapp_status(body) or ""
+                event_id = f"{message_id}:{status}" if message_id else ""
+                return VerifiedWebhook("whatsapp", config.tenant_id, config.account_id,
+                                       event_id, "message_status", raw_body)
+        raise WebhookRejected("invalid X-Hub-Signature-256")
+
+
+def normalize_whatsapp(verified: VerifiedWebhook) -> ExternalEvent:
+    """Map a WhatsApp message status to a canonical outcome. ``sent`` → no transition."""
+    body = _parse_json(verified.raw_body)
+    message_id = _whatsapp_message_id(body)
+    if not message_id:
+        raise WebhookRejected("whatsapp status without message id")
+    status = _whatsapp_status(body)
+    outcome = _WHATSAPP_OUTCOMES.get(status or "", ExternalOutcome.UNKNOWN)
+    return ExternalEvent(resource_id=message_id, outcome=outcome)
