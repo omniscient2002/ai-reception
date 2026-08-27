@@ -5,6 +5,134 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-27 — Phases 5–8: action engine, communications, config, quality studio
+
+### Phase 5 (action engine + turn fencing) — red-team PASSED
+- `ActionEngine` (schema → authz → policy → idempotency key → authoritative handler → typed
+  `ActionResult`); `ActionStatus` (REQUESTED/PENDING/SUCCEEDED/FAILED/UNKNOWN/ESCALATED, never
+  collapsed); `derive_action_idempotency_key`; action catalog (calendar/customer/lead/messaging/
+  payment) + business-policy validators (`appointment_bookable`, `quiet_hours`).
+- Turn fencing: `ConversationSession.version` + `save_optimistic` (CAS).
+- **Findings fixed:** malformed handler result → UNKNOWN (not crash); inverted/out-of-hours
+  window validation.
+
+### Phase 6 (communications / provider layer) — red-team PASSED
+- `DeliveryStatus` (REQUESTED/ACCEPTED/SENT/DELIVERED/READ/FAILED/UNKNOWN) + monotonic
+  `DeliveryState` (accepted ≠ sent ≠ delivered; no regression); provider status normalization
+  (WhatsApp/SES/SMS).
+
+### Phase 7 (business configuration) — red-team PASSED
+- `BusinessConfiguration` (profile/services/hours/settings) with validation; `ConfigurationService`
+  (draft → validate → publish, CAS versioning, PUBLISHED-only active); RLS-scoped config table.
+- **Invariants:** invalid config never saved/published; stale/concurrent publish rejected by CAS;
+  cross-tenant config isolated (RLS).
+
+### Phase 8 (quality studio) — red-team PASSED
+- `Scenario`/`Trace`/`ScenarioResult`; `ConversationSimulator`; assertion evaluation over the
+  authoritative trace (no fabricated success, escalation, tool-called, no cross-tenant);
+  `RegressionRunner` with a critical-security approval gate (blocks deploy on fabricated
+  success / cross-tenant).
+
+### Verification
+- Full suite **641 passed**; `ruff` clean; `mypy --strict` clean on `spine`+`frontoffice` (92 files).
+- Mutation harness **59/59 detected** (0 survivors, 0 skips).
+- **Incident:** an interrupted mutation-harness run left `spine/infra/webhook_processor.py` with
+  a mutation applied (empty `_facts_match` loop) — detected by a subsequent gap/green, restored,
+  and re-verified via full regression + 59/59 mutation.
+
+## 2026-08-27 — Phase 5: business action engine + turn fencing
+
+### Added (`src/frontoffice/`)
+
+- **Action contracts** — `ActionStatus` (REQUESTED/PENDING/SUCCEEDED/FAILED/UNKNOWN/ESCALATED,
+  never collapsed), `ActionRequest`, `ActionResult`, `ActionSpec`, and
+  `derive_action_idempotency_key` (deterministic, tenant+action+arguments-scoped).
+- **Action engine** — `ActionEngine` (schema → authorization → business-policy → idempotency
+  key → authoritative handler → typed result). Unknown/unauthorized/invalid → FAILED; policy
+  violation → ESCALATED; unclassified handler exception → UNKNOWN (never success).
+- **Action catalog** — `frontoffice/actions/` declares calendar (availability/book/reschedule/
+  cancel/lookup), customer (lookup/create/update), lead (create/update/callback), messaging
+  (`message.send`), and payment (`payment.request`/`status`) contracts, plus server-side policy
+  validators (`appointment_bookable` business hours, `quiet_hours`).
+- **Turn fencing** — `ConversationSession.version` bumps on every transition; the repository
+  gains `save_optimistic` (compare-and-set on version), and `ConversationService.handle_turn`
+  applies each turn with CAS so a concurrent turn is rejected rather than silently overwriting
+  memory/state.
+
+### Tests & verification
+
+- 14 new tests: 9 action-engine (authz/policy/idempotency/error classification), CAS fencing,
+  version bump, concurrent-turn rejection.
+- Full suite **598 passed**; `ruff` clean; `mypy --strict` clean on `spine`+`frontoffice` (85 files).
+- Mutation harness **52/52 detected** (5 new: authz bypass, idempotency unscoping, exception-as-
+  success, policy skip, CAS removal).
+
+## 2026-08-27 — Phase 4 red-team audit (3 real defects fixed)
+
+### Fixed
+
+- **Cross-tenant session access (defense-in-depth gap).** `ConversationService.handle_turn`
+  loaded a session by ID only and derived the tenant from it, so a caller who could supply
+  another tenant's `session_id` (the service runs as the RLS-bypassed owner role) would reach
+  that tenant's knowledge/tools. Now `handle_turn` takes the server-derived `tenant_id` and
+  rejects a session whose tenant does not match. Evidence: `application/conversation.py`;
+  `test_cross_tenant_session_access_rejected`.
+- **Uncontained illegal transition.** A turn arriving while the session was in
+  `COLLECTING_INFORMATION` (e.g. a FAQ mid-booking) attempted an illegal
+  `COLLECTING_INFORMATION → CONFIRMING_RESULT` transition and crashed. `_enter` now also resumes
+  from `COLLECTING_INFORMATION`, and `handle_turn` wraps processing in failure containment
+  (unexpected errors → controlled FAILED reply, never an uncontrolled escape). Evidence:
+  `application/conversation.py`; `test_failure_containment_*`.
+- **Two-turn booking continuation.** A caller who said "book an appointment" and then supplied
+  the details in a second turn was treated as low-confidence (the details aren't a fresh
+  intent) and escalated. `_process` now recognizes a booking-detail continuation in
+  `COLLECTING_INFORMATION`. Evidence: `test_two_turn_booking_continuation`.
+
+### Added (tests)
+
+- `tests/unit/test_frontoffice_adversarial.py` (6 tests): cross-tenant session rejection,
+  unknown-session rejection, load/tool failure containment, knowledge-is-data (RAG poisoning
+  does not trigger an action), two-turn booking continuation.
+- 1 new mutation (cross-tenant session check) → **47/47 detected**.
+
+### Verification
+
+- Full suite **586 passed**; `ruff` clean; `mypy --strict` clean on `spine`+`frontoffice` (82 files).
+
+## 2026-08-27 — Phase 4: AI receptionist conversation engine
+
+### Added (new package `src/frontoffice/`)
+
+- **Conversation session** — durable, RLS-scoped `fo_conversations` + append-only
+  `fo_conversation_events` (observability) + tenant-scoped `fo_knowledge` + `fo_callers`.
+- **Conversation state machine** — explicit states (INITIALIZING→GREETING→IDENTIFYING→
+  UNDERSTANDING_INTENT→COLLECTING_INFORMATION→EXECUTING_ACTION→CONFIRMING_RESULT→TRANSFERRING/
+  ESCALATING→COMPLETED/FAILED) with a closed transition table; illegal transitions rejected.
+- **Intent engine** — deterministic keyword classifier with confidence; strong action keywords
+  outweigh generic ones; low/zero confidence never executes a consequential action.
+- **Business knowledge** — tenant-scoped `KnowledgeRepository`; missing knowledge escalates,
+  never invented.
+- **Strict tool boundary** — `ToolSpec`/`ToolRequest`/`ToolResult` + `StrictToolExecutor`
+  (validate → authorize → scope → timeout → classify); unclassified handler exceptions →
+  UNKNOWN (never claim success). Concrete tools: `business.lookup`, `booking.request`.
+- **Caller context** — `CallerRepository` resolves only verified identifiers (phone); weak
+  identifiers (name/email) → AMBIGUOUS; shared phone → MULTIPLE.
+- **Escalation boundary** — `EscalationReason` persisted on session termination.
+- **Scoped memory** — `ConversationMemory` with fact provenance (user/verified/tool/model);
+  model assumptions never treated as verified.
+- **Hallucination gate** — replies are built only from authoritative `ToolResult`s; a
+  confirmation code is spoken only if the result produced one.
+- **Observability** — append-only `ConversationEvent` records (turn/intent/tool/result/
+  escalation/terminated).
+
+### Tests & verification
+
+- 45 new tests (34 unit + 11 DB/integration/adversarial): state machine, intent, memory
+  provenance, tool validation/authz/timeout/unknown, hallucination gate, escalation, caller
+  ambiguity, RLS isolation, cross-tenant knowledge/caller, resume-safety, low-confidence gate.
+- Full suite **580 passed**; `ruff` clean; `mypy --strict` clean on `spine`+`frontoffice` (82 files).
+- Mutation harness **46/46 detected** (6 new front-office mutations).
+
 ## 2026-08-27 — Spine Phase 3 red-team audit (4 real defects fixed)
 
 ### Fixed
