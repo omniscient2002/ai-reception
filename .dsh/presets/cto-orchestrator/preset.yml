@@ -1,0 +1,3 @@
+name: CTO Orchestrator
+description: Standard coding agent plus the CTO-level engineering orchestrator persona for the AI Reception company (product, architecture, voice/telephony, backend/db/frontend, QA, security, reliability, observability, docs, release, incidents).
+order: 9

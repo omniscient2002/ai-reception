@@ -1,0 +1,34 @@
+{
+  "name": "security-audit",
+  "description": "Discovery, threat model, code and dependency and runtime review, findings, remediation plan, and verification.",
+  "whenToUse": "For a security audit or pre-release security pass.",
+  "phases": [
+    {
+      "title": "Discovery"
+    },
+    {
+      "title": "Threat Model"
+    },
+    {
+      "title": "Code Review"
+    },
+    {
+      "title": "Dependency Review"
+    },
+    {
+      "title": "Runtime Review"
+    },
+    {
+      "title": "Findings"
+    },
+    {
+      "title": "Remediation Plan"
+    },
+    {
+      "title": "Verification"
+    }
+  ],
+  "args": {
+    "scope": "files/area to audit"
+  }
+}

@@ -32,6 +32,29 @@ AI Voice Receptionist (dental-first) — engineering record. Start here.
 | [`INTEGRATIONS.md`](INTEGRATIONS.md) | external services, config keys, protocols (no secrets) |
 | [`SECURITY.md`](SECURITY.md) | threat model, trust boundaries, secrets, auth, risks |
 | [`OPERATIONS.md`](OPERATIONS.md) | setup, run, deploy, health, logs, troubleshooting, recovery |
+| [`CODEBASE_ANALYSIS.md`](CODEBASE_ANALYSIS.md) | architect-level repository analysis: bugs, risks, security, perf, debt, roadmap |
+
+## Feature plans
+
+| File | Purpose |
+|---|---|
+| [`features/latency-streaming-pipeline.md`](features/latency-streaming-pipeline.md) | sub-1 s streaming voice pipeline (design + phased implementation) |
+
+## Company operating system (DSH)
+
+| File | Purpose |
+|---|---|
+| [`COMPANY_AI_OPERATING_SYSTEM.md`](COMPANY_AI_OPERATING_SYSTEM.md) | how the project is operated as a company atop DSH |
+| [`DSH_SETUP_REPORT.md`](DSH_SETUP_REPORT.md) | what this setup created / modified / validated |
+| [`company/charter.md`](company/charter.md) · [`company/operating-model.md`](company/operating-model.md) · [`company/roles.md`](company/roles.md) · [`company/quality-bar.md`](company/quality-bar.md) | mission, operating model, roles, definition of done |
+| [`product/vision.md`](product/vision.md) · [`product/roadmap.md`](product/roadmap.md) | product lens (technical roadmap: `CODEBASE_ANALYSIS.md` §13) |
+| [`architecture/decisions/`](architecture/decisions/) | new ADR files + template |
+| [`engineering/`](engineering/) · [`security/threat-model.md`](security/threat-model.md) · [`operations/`](operations/) · [`project-management/`](project-management/) | conventions, threat model, deploy/monitor/incidents, milestones/status/sessions |
+
+DSH-native company config lives at the repo root: `.dsh/skills/` (20 skills), `.dsh/roles/`
+(9 role mandates), `.dsh/workflows/` (8 workflows), `.dsh/presets/cto-orchestrator/` (preset
+source; live copy registered at `~/.dsh/.agent-presets/cto-orchestrator/`). Current state:
+`.company/`.
 
 ## Reference (deeper, existing)
 

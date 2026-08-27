@@ -1,0 +1,41 @@
+{
+  "name": "full-codebase-review",
+  "description": "Full repository discovery, architecture, dependency, data-flow, security, performance, reliability, testing, independent review, master findings, and roadmap.",
+  "whenToUse": "For a complete codebase analysis.",
+  "phases": [
+    {
+      "title": "Repository Discovery"
+    },
+    {
+      "title": "Architecture Analysis"
+    },
+    {
+      "title": "Dependency Analysis"
+    },
+    {
+      "title": "Data Flow"
+    },
+    {
+      "title": "Security"
+    },
+    {
+      "title": "Performance"
+    },
+    {
+      "title": "Reliability"
+    },
+    {
+      "title": "Testing"
+    },
+    {
+      "title": "Independent Review"
+    },
+    {
+      "title": "Master Findings"
+    },
+    {
+      "title": "Roadmap"
+    }
+  ],
+  "args": {}
+}

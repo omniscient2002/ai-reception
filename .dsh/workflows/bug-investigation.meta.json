@@ -1,0 +1,34 @@
+{
+  "name": "bug-investigation",
+  "description": "Reproduce, observe, root-cause, fix, regression-test, run relevant tests, review, and document a bug.",
+  "whenToUse": "For a reported bug.",
+  "phases": [
+    {
+      "title": "Reproduce"
+    },
+    {
+      "title": "Observe"
+    },
+    {
+      "title": "Root Cause"
+    },
+    {
+      "title": "Fix"
+    },
+    {
+      "title": "Regression Test"
+    },
+    {
+      "title": "Full Relevant Tests"
+    },
+    {
+      "title": "Review"
+    },
+    {
+      "title": "Documentation"
+    }
+  ],
+  "args": {
+    "bug": "the bug report"
+  }
+}

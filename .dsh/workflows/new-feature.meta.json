@@ -1,0 +1,37 @@
+{
+  "name": "new-feature",
+  "description": "Run a feature through requirements, architecture, plan, implementation, tests, security, review, docs, and verification.",
+  "whenToUse": "For any new feature or non-trivial enhancement.",
+  "phases": [
+    {
+      "title": "Product Requirements"
+    },
+    {
+      "title": "Architecture"
+    },
+    {
+      "title": "Plan"
+    },
+    {
+      "title": "Implementation"
+    },
+    {
+      "title": "Tests"
+    },
+    {
+      "title": "Security Review"
+    },
+    {
+      "title": "Code Review"
+    },
+    {
+      "title": "Documentation"
+    },
+    {
+      "title": "Verification"
+    }
+  ],
+  "args": {
+    "request": "the feature request text"
+  }
+}

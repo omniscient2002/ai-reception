@@ -5,6 +5,361 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-27 — Spine Phase 3 red-team audit (4 real defects fixed)
+
+### Fixed
+
+- **Razorpay currency case-mismatch → false DRIFT.** The webhook's canonical uppercase currency
+  was compared (exactly) against the effect payload's original casing, so a `currency: "inr"`
+  payload escalated a genuinely-captured payment as DRIFT. `_facts_match` now compares string
+  facts case-insensitively. Evidence: `infra/webhook_processor.py`;
+  `test_razorpay_lowercase_currency_effect_still_resolves`.
+- **Razorpay malformed `event` field → DB crash.** A non-string `event` (e.g. `{"event": 123}`)
+  flowed into the `event_type` VARCHAR column, raising a `DataError` out of `accept` instead of
+  rejecting cleanly. `_event_type`/`_payment_entity` now type-validate. Evidence:
+  `adapters/effects/razorpay.py`; `test_fuzz_malformed_semantics_no_effect_mutation`.
+- **WhatsApp malformed `status`/`message_id` → TypeError crash.** A non-string `status`
+  (e.g. a dict) made `_WHATSAPP_OUTCOMES.get(status)` raise `TypeError: unhashable dict`,
+  escaping `process_due` (which only catches `WebhookRejected`). Parsing helpers now
+  type-validate and degrade to UNKNOWN/None. Evidence: `adapters/effects/whatsapp.py`;
+  `test_normalize_nonstring_status_does_not_crash`.
+- **WhatsApp missing `phone_number_id` → ambiguous account resolution.** With a shared app secret
+  and no `phone_number_id`, the verifier could resolve the wrong account (first in `list_enabled`
+  order) — non-deterministic. The verifier now requires the (authenticated) `phone_number_id`.
+  Evidence: `test_missing_phone_number_id_rejected`.
+
+### Added (tests)
+
+- `tests/spine/test_webhook_adversarial.py` (17 tests): raw-body tamper, reserialization, forged
+  body tenant/account fields, 100× replay, terminal-state non-regression, out-of-order
+  WhatsApp/Razorpay permutations, cross-provider isolation, currency mismatch → DRIFT, fuzz
+  (non-JSON rejected; malformed semantics → no mutation).
+- 5 new mutations in the harness (case-sensitivity, malformed event/status, missing phone id,
+  fact-verification) → **40/40 detected**.
+
+### Verification
+
+- Full suite **534 passed**; `ruff` clean; `mypy --strict` clean on `spine` (61 files).
+
+## 2026-08-27 — Spine Phase 3: async external events / webhook resolution
+
+### Added
+
+- **Durable webhook inbox** — `spine_webhook_inbox` (RLS-scoped) with a unique index on
+  `(provider, account_id, event_id)` (provider event ids are NOT assumed globally unique across
+  accounts); `WebhookInboxRepository` (persist/claim/mark_processed/mark_failed/poll_due with
+  lease-based crash reclaim). `infra/models.py`, `infra/rls.py`, `infra/webhook_repo.py`.
+- **Generic processor** — `WebhookProcessor` (verify → persist → dedupe → claim → normalize →
+  correlate → ownership → fenced transition → mark processed); `accept` ACKs after durable
+  persist, `process_due` is the idempotent worker loop. `infra/webhook_processor.py`.
+- **Canonical domain + ports** — `VerifiedWebhook`, `ExternalEvent`, `ExternalOutcome`,
+  `WebhookRejected` (`domain/webhooks.py`); `WebhookVerifier`/`WebhookNormalizer`
+  (`ports/webhooks.py`); `IntegrationConfigRepository.list_enabled` for webhook account
+  resolution.
+- **Monotonic external transition** — `EffectStateRepository.settle_external` (only
+  `PENDING_EXTERNAL → terminal`, so `FAILED→SUCCESS`/`SUCCESS→FAILED`/`DRIFT→SUCCESS` are
+  impossible) and `find_by_reference` (tenant+provider+account-scoped correlation).
+- **WhatsApp webhook** — `WhatsAppWebhookVerifier` (`X-Hub-Signature-256` HMAC-SHA256, account
+  resolved from the authenticated integration, body `phone_number_id` only disambiguates) +
+  `normalize_whatsapp` (`delivered`/`read` → SUCCESS, `failed` → FAILED, `sent` → PENDING,
+  unknown → UNKNOWN). `adapters/effects/whatsapp.py`.
+- **Razorpay webhook** — `RazorpayWebhookVerifier` (`X-Razorpay-Signature` HMAC-SHA256 raw
+  body, per-account `key_secret`) + `normalize_razorpay` (`payment.captured` → SUCCESS with
+  amount/currency/effectKey facts re-verified against the effect; `payment.failed` → FAILED;
+  refunds/subscriptions → UNKNOWN read-only). Order creation never implies payment success.
+  `adapters/effects/razorpay.py`.
+
+### Non-goals honoured
+
+- SES push/SNS webhooks NOT added (existing `GetMessageInsights` pull path unchanged).
+- Razorpay refunds read-only (no refund state mutation or refund webhook handling).
+
+### Tests & verification
+
+- 33 new tests: 19 unit (whatsapp/razorpay verify+normalize, incl. cross-account signature
+  spoofing) + 14 DB (`tests/spine/test_webhook_inbox.py`: delivered/failed, duplicate + 10-way
+  concurrent duplicate, cross-tenant, wrong-resource, terminal-state protection, invalid
+  signature, amount/effectKey mismatch → ESCALATED, refund read-only, RLS, crash reclaim).
+- Full suite **517 passed**; `ruff` clean; `mypy --strict` clean on `spine` (61 files).
+- Mutation harness **36/36 detected** (6 new: signature verification ×2, correlation
+  tenant/account scoping, monotonic settle, monetary fact check, `payment.failed→SUCCESS`).
+
+## 2026-08-27 — Spine Phase 2 red-team audit (2 real bugs fixed)
+
+### Fixed
+
+- **Razorpay receipt collision (idempotency).** `_receipt` was derived from the payload
+  fingerprint (`amount`+`currency`), so two distinct logical payments of the same amount
+  collided on the same Razorpay `receipt` → the second `POST /v1/orders` was rejected as a
+  duplicate (and reconciliation then flagged DRIFT). For a fixed-fee clinic this blocks every
+  repeat payment. Fix: derive the receipt from `effect_id.key` (`event_id:effect_type`) — unique
+  per logical payment, stable per retry. Why: §D idempotency / §F money. Evidence:
+  `adapters/effects/razorpay.py::_receipt`; `tests/unit/test_razorpay_hardening.py`.
+- **429 rate-limit misclassified as terminal.** All four adapters mapped every 4xx (incl. 429)
+  to `NonRetryableEffectError`, so a transient rate limit marked the effect `FAILED` and dropped
+  it permanently. Fix: 429 → `RetryableEffectError` (and `record_failure`, so sustained 429s open
+  the circuit breaker). Why: §C error classification. Evidence: `adapters/effects/*.py`;
+  `test_429_rate_limit_is_retryable_not_terminal` in each adapter's unit tests.
+
+### Added (tests)
+
+- `tests/unit/test_razorpay_hardening.py` (6 tests): distinct-payment receipt uniqueness, stable
+  retry receipt, 429 retryability, bool/float amount rejection, lowercase-currency normalization.
+- `test_concurrent_dispatch_claims_each_effect_once` (20 concurrent dispatchers → each effect
+  applied exactly once, proving DB fencing).
+- 2 new mutations in the harness (receipt collision, 429) → **30/30 detected**.
+
+### Verification
+
+- Full suite **484 passed**; `ruff` clean; `mypy --strict` clean on `spine` (57 files).
+
+## 2026-08-27 — Spine Phase 2e: Integration-config materialization
+
+### Changed
+
+- **Account binding is now server-derived, not caller/payload-supplied.** `EffectIntent.derive`
+  no longer reads `account_id` from the effect payload (the fallback at `domain/effects.py` was
+  removed); the account id is resolved from a tenant-owned integration config during
+  materialization and passed explicitly. Why: a caller-supplied `account_id` could bind an
+  effect to an arbitrary provider account (cross-tenant/account-isolation risk). Evidence:
+  `domain/effects.py`, `infra/dispatcher.py`.
+
+### Added
+
+- **`spine_integration_configs`** table (RLS-scoped, unique `(tenant_id, provider)`): `id`
+  (integration_id), `tenant_id`, `provider`, `account_id`, `enabled`. `infra/models.py`,
+  `infra/rls.py` (added to `TENANT_TABLES`).
+- **`IntegrationConfig`** domain value (`domain/effects.py`), **`IntegrationConfigRepository`**
+  port (`ports/integrations.py`), **`SqlIntegrationConfigRepository`** (`infra/integrations.py`).
+- **Dispatcher account resolution** — `Dispatcher(integrations=…)` resolves the account per
+  (tenant, provider) during `materialize()`; a missing/revoked/wrong-provider/cross-tenant
+  integration materializes the effect as terminal `FAILED` via `EffectStateRepository.ensure_failed`
+  (never dispatched). Without a resolver the account stays unbound (`None` → "primary"), still
+  never payload-supplied.
+- **Tests** — 9 tests in `tests/spine/test_integration_config.py` (config resolves account,
+  payload account_id ignored, missing/revoked/wrong-provider/cross-tenant fail-safe, idempotent
+  failed materialization, RLS on the config table, no-resolver default) + 1 unit test
+  (`test_derive_never_reads_account_id_from_payload`). The WhatsApp integration test now seeds a
+  config (account resolved server-side). Why: §8 + `docs/spine/HANDOFF.md` Phase 2e.
+- **Mutation coverage** — 4 new account-ownership mutations added to the harness
+  (`/tmp/opencode/mutation_test.py`): cross-tenant resolution, disabled-treated-as-enabled,
+  missing-defaults-instead-of-failing, payload-trusted-over-config. Evidence: 28/28 detected.
+
+### Verification
+
+- Full suite **474 passed**; `ruff` clean; `mypy --strict` clean on `spine` (57 files).
+
+## 2026-08-27 — Spine Phase 2d: Razorpay payments adapter
+
+### Added
+
+- **Razorpay effect adapter (`src/spine/adapters/effects/razorpay.py`)** — `payment.request`
+  (order creation) behind the frozen `SideEffectHandler`/`EffectObserver` ports. Verified against
+  the current Razorpay Orders API: `receipt` is the idempotency key (a duplicate create is
+  *rejected* → UNKNOWN → reconcile, never blind-success); reconciliation is STRONG (fetch order
+  by id **or** by the client-derived `receipt`, so an ambiguous create is still resolvable);
+  create returns `ACCEPTED` (order created ≠ money moved) and only the provider's
+  `status=paid` → `DONE`. Monetary invariants (positive integer `amount` in paise, 3-letter
+  `currency`) are validated on send and re-verified on reconciliation — a mismatch is DRIFT, never
+  success; an `effectKey` note ties the order back to the effect for audit.
+- **Capability declaration** — `RAZORPAY_CAPABILITIES` (`payment.request`: PARTIAL / STRONG /
+  CLIENT_DERIVED / async_acceptance) registered in `PROVIDER_CAPABILITIES`.
+- **Tests** — 18 adapter unit tests (`tests/unit/test_razorpay_adapter.py`: classification,
+  monetary validation, duplicate-receipt→UNKNOWN, credential boundary, DRIFT on mismatch) and 6
+  dispatcher/reconciler integration tests (`tests/spine/test_razorpay_integration.py`: created→
+  PENDING_EXTERNAL, paid→DONE, failed→FAILED, ambiguous→reconcile-by-receipt→DONE, drift→
+  ESCALATED, duplicate-receipt→reconcile→DONE). Why: §24 + `docs/spine/HANDOFF.md` Phase 2d.
+  Evidence: `git diff`; 464 tests passed, `ruff` clean, `mypy --strict` clean on `spine` (55 files).
+
+## 2026-08-22 — P2/P3 backlog sweep (latency, dead code, eval)
+
+### Fixed
+
+- **Reschedule/cancel correctness (P2).** `handle_reschedule_appointment` re-applies
+  `assert_bookable` (min-notice/max-advance/holiday/working-hours) to the new time and releases the
+  consumed slot hold on success (matching `book()`); `handle_cancel_appointment` now joins `Customer`
+  on an explicit onclause (was a broken join) and orders by `start_at`, so a caller with several
+  same-day appointments cancels the earliest deterministically. Why: §6.7. Evidence:
+  `conversation/tools/router.py`; 3 tests in `tests/integration/test_reschedule_cancel.py`.
+
+- **Slot-search N+1 (P2).** `search_slots` issues one query each for hours/holidays/appointments
+  across all doctors and one batched `Service` lookup for buffer times, instead of 3 queries per
+  doctor and one per booked appointment. Why: §13.10. Evidence: `availability_service.slots_for_day`.
+
+- **Tenant-local one-per-day (P2).** New `appointments.appointment_day` column (migration 0011)
+  stores the tenant-local booking day; `appointments_one_per_day` now keys on it instead of the
+  hardcoded `AT TIME ZONE 'Asia/Kolkata'`. `book()` derives the day from `Tenant.timezone`. Why:
+  §10/§13.11. Evidence: `db/migrations/versions/0011_appointment_day.py`, `models.py`,
+  `booking_service.py`; non-IST constraint test in `tests/db/test_constraints.py`.
+
+- **`per_call_limit` enforcement (P1).** `run_turn` caps each tool at its registry `per_call_limit`
+  per call, returning `TOOL_CALL_LIMIT_EXCEEDED` instead of re-executing. Why: §6.6 dead defensive
+  layer. Evidence: `tools/registry.py per_call_limit()`, `agent.py run_turn`; unit test.
+
+- **Dead-code removal (P3).** Removed the dormant LiveKit cluster (`voice/livekit/{agent,
+  gemini_llm,sarvam_stt,sarvam_tts,worker}.py`), `conversation/realtime.py`,
+  `conversation/state_machine.py`, `domain/dates.py`, the unused `SqlAppointmentRepository`, dead
+  LiveKit config fields, and the now-unreached `livekit-agents`/`livekit-plugins-silero`/`tenacity`
+  deps. The PCM/WAV `_audio` helpers used by AgentStream are retained. Why: §3.1/§10. Evidence: git
+  diff; `mypy --strict` now 114 files.
+
+- **.env.example drift (P3).** Added `OPENAI_BASE_URL`, `EXOTEL_API_KEY`, `EXOTEL_REGION`; corrected
+  `EXOTEL_SUBDOMAIN`, STT/TTS model + voice names, `GEMINI_MODEL`, and `SLOT_HOLD_TTL_SECONDS`.
+
+- **Non-English eval (P3).** Added 6 native-script cases to `evals/dataset/core.jsonl` (Tamil,
+  Telugu, Bengali, Hinglish negation + cancel, Punjabi). `mentions_confirmation` now strips direct
+  negations ("not book", "won't confirm") so a reply denying a booking is not treated as a
+  fabrication (still conservative for native-script negation). Why: §9.6. Evidence: dataset +
+  `tests/unit/test_eval_scorer.py` (ZWSP confusables + negation).
+
+- **print→structlog (P3).** Verified no `print()` remains in `src/`/`scripts/` (already resolved).
+
+
+## 2026-08-22 — integrity/operability hardening (P0/P1 backlog sweep)
+
+### Fixed
+
+- **Authoritative confirmation gate (P0#1).** `guard_reply` no longer trusts the word "confirmed":
+  a reply only stands when the committed `book_appointment` result's `confirmation_code` appears
+  verbatim; otherwise it is replaced with the server-built localized `authoritative_confirmation(code)`,
+  and with no committed code it falls back to the safe non-confirmation message. Why: invariant #2
+  (never speak "confirmed" without a committed transaction). Evidence: `conversation/agent.py`
+  `committed_confirmation_code`/`authoritative_confirmation`; unit tests
+  `test_guard_replaces_confirmation_with_wrong_code`,
+  `test_guard_replaces_code_less_confirmation_on_success`,
+  `test_guard_fails_closed_on_bare_success_without_code`.
+
+- **`/v1/agent/turn` fail-closed (P0#3).** Removed the client-supplied `tool_results` field from
+  `TurnRequest`, so the dormant stateless path can no longer mint a confirmation from
+  client-declared tool status; tool status stays server-derived only on the active AgentStream path.
+  Why: §6.3 trust gap. Evidence: `api/routes/agent.py`; api test
+  `test_agent_turn_cannot_mint_confirmation_from_client_status`.
+
+- **Foreign keys + backfill (P1).** Migration `0010_foreign_keys` adds `tenant_id → tenants(id)
+  ON DELETE CASCADE` across 23 tenant tables plus booking-core FKs (`appointments.{business_id,
+  customer_id,doctor_id,service_id}`, `appointment_events.appointment_id`, `agents.business_id`,
+  `doctors.business_id`), deleting orphans first. Polymorphic/random-ID columns (`booked_via_call_id`,
+  `superseded_by`, `usage_records.call_id`, `resource_id`, `subject_id`) and the nullable audit
+  `security_events.tenant_id` are intentionally deferred. Why: §6.4 (zero FKs). Evidence:
+  `db/migrations/versions/0010_foreign_keys.py`; constraint test
+  `test_foreign_key_blocks_orphan_appointment`; full suite 234 passed.
+
+- **Outbox lifecycle (P1).** `SqlOutboxRepository.fetch_pending` now returns PENDING plus
+  redeliverable DISPATCHED rows (`next_retry_at` elapsed, `attempts < 5`); the dispatcher backs off
+  exponentially, re-enqueues, and dead-letters exhausted events as `FAILED` (logged); housekeeping
+  deletes terminal `DONE`/`FAILED` rows plus stale DISPATCHED rows. Why: §6.5 (DONE never set →
+  unbounded growth; failed jobs silently lost). Evidence: `outbox/dispatcher.py`,
+  `workers/jobs/housekeeping.py`, `repositories.py`; test `test_fetch_pending_redelivery_window`.
+
+- **Failure logging (P1).** `execute_tool` logs `tool_execution_failed` before returning UNAVAILABLE,
+  and FastAPI's global 500 handler logs `unhandled_request_error`. Why: §6.8 (silent failures).
+  Evidence: `conversation/tools/router.py`, `api/main.py`; `test_tool_failure_logging.py` +
+  `test_global_error_logging.py`.
+
+- **HTTP reuse + circuit breaker (P1).** New `infrastructure/http.py` provides a process-wide
+  `httpx.AsyncClient` (closed from the app lifespan) and a `CircuitBreaker`; STT/TTS/telephony/
+  calendar adapters reuse the shared client (per-request timeout) and open the circuit on network
+  errors/timeouts/5xx. Why: §12.9/§13.8. Evidence: `adapters/{stt,tts,telephony,calendar}/*`,
+  `api/main.py` lifespan; `tests/unit/test_http.py`.
+
+- **Requirements reconciliation (P1).** `boto3==1.43.78` (+ `botocore`/`jmespath`/`s3transfer`) added
+  to `requirements-lock.txt`; it was declared in `requirements.txt` (used by the lazy-import S3/SES
+  adapters) but missing from the lock/venv. Why: §12.4. `openai`/`tenacity` remain (transitive via
+  the dormant `livekit-agents`); their removal belongs to the P3 dead-code cleanup.
+
+## 2026-08-22 — /agentstream tenant isolation + auth (P0)
+
+### Fixed
+
+- Removed the "any-tenant fallback" in `/agentstream` tenant resolution: an unrecognized Exotel
+  `to` number previously resolved to the first active `PhoneNumber` of ANY tenant, attaching that
+  tenant's tool executor (tenant-isolation violation). Now resolution matches the destination
+  E.164 only; an unknown number resolves to no tenant and stays speech-only.
+- Added authentication to the `/agentstream` WebSocket: a shared query token (`?token=`, settings
+  `agentstream_token`) is verified (constant-time) before the socket is accepted; missing or
+  mismatched or unconfigured token fails closed (close 1008).
+  Why: invariant #3 (tenant identity server-derived) and an unauthenticated live voice endpoint.
+  Evidence: `CODEBASE_ANALYSIS.md` P0; resolver fell back to `PhoneNumber.status == "active"` and
+  the route called `ws.accept()` before any auth. Result: `api/routes/agentstream.py` hardened;
+  `config.py` + `.env.example` add `agentstream_token`; new `_agentstream_authorized` unit test and
+  `_resolve_phone` integration test. Decision: `ADR-003`.
+
+## 2026-08-22 — availability test date fix (test-only)
+
+### Fixed
+
+- `tests/api/test_doctor_name.py` selected `tomorrow` as the availability date, but seeded
+  `BusinessHour`s cover Mon–Sat only; on Saturdays (tomorrow = Sunday) `check_availability`
+  returned no offers and the test failed. Replaced with `_next_open_day_iso()` (skips Sunday).
+  Pre-existing and unrelated to the agentstream change; no production behaviour change.
+
+## 2026-08-21 — multilingual confirmation gate (P0)
+
+### Fixed
+
+- Server-side hallucination gate now detects confirmation claims in all 12 supported languages,
+  not just English. `guard_reply` used a single English regex, so a generated non-English
+  confirmation (Devanagari, Hinglish "pakka", Tamil "உறுதி", etc.) without a committed booking
+  bypassed the gate.
+  Why: invariant #2 ("never speak confirmed without a committed transaction") must hold in every
+  tenant language. Evidence: `CODEBASE_ANALYSIS.md` P0; bypass reproducible by inspection (the
+  regex matched only Latin surface forms). Result:
+  - `domain/languages.py`: per-language `confirm_terms` native-script lexicon (confirm/booking/
+    reserve loanwords; dual-use "certainty" words excluded to protect precision).
+  - `conversation/agent.py`: fixed the English `confirm` matcher (`confirms|confirming|confirmation`
+    no longer pass) + native-term union in a new `mentions_confirmation()` with NFKC and
+    zero-width normalization, used by `guard_reply`.
+  - `evals/scorer.py`: fabricated-confirmation signal now uses `mentions_confirmation()` (evals
+    also catch non-English fabrications).
+  - Regression tests: 11-language confirm-word sweep, Devanagari / Hinglish / Tamil guard cases,
+    English `confirmation` suffix, and precision negatives (Facebook, dental "paka", certainty).
+  Evidence: `pytest` 226 passed; `ruff` and `mypy --strict` clean; independent code + security
+  reviews folded in. Decision: `ADR-002`.
+
+## 2026-08-21 — DSH model routing policy
+
+### Changed
+
+- Adopted authoritative model routing: primary CTO/orchestrator = `aihubmix/deepseek-v4-pro`;
+  secondary free model = `aihubmix/coding-minimax-m3-free` (fallback `coding-glm-5.2-free` →
+  `coding-kimi-k3-free` → `gpt-5.5-free`) for routine/documentation work.
+  Why: user-configured policy — strongest model where intelligence matters; free models for
+  low-risk writing; minimize primary-model consumption. Evidence: all ids verified present in
+  `~/.dsh/settings.yaml` (aihubmix). Result: `docs/company/model-routing.md` +
+  `docs/architecture/decisions/ADR-001-model-routing.md` created; `operating-model.md` and
+  `COMPANY_AI_OPERATING_SYSTEM.md` updated; `agent-default-model` set to `deepseek-v4-pro`;
+  `new-feature` workflow routes its documentation agent to the free model.
+
+## 2026-08-21 — company operating system (DSH)
+
+### Added
+
+- Root `AGENTS.md`: company operating-system section + permanent operating principles (additive;
+  existing rules preserved).
+- `.dsh/skills/` (20 skills: discovery, requirements, architecture, voice, telephony, conversation,
+  prompt, backend, frontend, database, integration-testing, voice-debugging, security,
+  performance, observability, code-review, documentation, deployment, release, incident).
+- `.dsh/roles/` (9 roles + README) and `.dsh/workflows/` (8 workflows + meta + README).
+- `.dsh/presets/cto-orchestrator/` (source) + registration at `~/.dsh/.agent-presets/cto-orchestrator/`.
+- `docs/company/`, `docs/product/`, `docs/architecture/decisions/`, `docs/engineering/`,
+  `docs/security/{threat-model,security-review}.md`, `docs/operations/{deployment,monitoring,incidents/}`,
+  `docs/project-management/{status,milestones,decisions,sessions/}`, `.company/`.
+- `docs/COMPANY_AI_OPERATING_SYSTEM.md` and `docs/DSH_SETUP_REPORT.md`.
+  Why: operate the repo as a small software company via DSH orchestration. Evidence: DSH
+  mechanisms verified from installed package sources (`dsh-skill-filesystem`, `dsh-agent-presets`,
+  `dsh-tool-workflow`, `dsh-tool-subagent`, `dsh-settings-file`); skills register live; preset diffed
+  byte-for-byte against `standard`. Result: complete company OS, no application code modified.
+
+## 2026-08-21 — codebase analysis (architect review)
+
+### Added
+
+- `CODEBASE_ANALYSIS.md` — architect-level repository analysis (architecture, flows, bugs/risks,
+  security, performance/reliability, testing gaps, technical debt, documentation gaps, roadmap).
+  Why: requested deep review; no code modified. Evidence: full static read + `pytest` (204 passed)
+  + `ruff`/`mypy --strict` clean. Result: prioritized P0–P3 findings recorded, separate from
+  `KNOWN_ISSUES.md`.
+
 ## 2026-08-21 — live voice path + booking (session work)
 
 ### Added

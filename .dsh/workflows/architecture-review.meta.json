@@ -1,0 +1,13 @@
+{
+  "name": "architecture-review",
+  "description": "Review proposed or current architecture with alternatives, tradeoffs, and a recommendation.",
+  "whenToUse": "For architecture decisions or significant structural change.",
+  "phases": [
+    {
+      "title": "Architecture Review"
+    }
+  ],
+  "args": {
+    "context": "the architecture or proposal under review"
+  }
+}

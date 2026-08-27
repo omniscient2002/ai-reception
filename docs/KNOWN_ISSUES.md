@@ -10,6 +10,7 @@ Each item: **severity · status · evidence**.
   logged `llm_retry … openai timed out` then 27 s `check_availability` latency.
 - Fix path (design exists in `docs/architecture/02-call-lifecycle-realtime.md`): streaming STT
   (VAD endpointing), streaming LLM, streaming/sentence-chunked TTS, non-reasoning flash model.
+  Detailed implementation plan: `docs/features/latency-streaming-pipeline.md`.
 
 ## Model choice (HIGH · TODO)
 
@@ -23,29 +24,26 @@ Each item: **severity · status · evidence**.
   the dependency rule, but it is **not** in `requirements*.txt` or `.github/workflows/ci.yml`
   (VERIFIED). Boundaries are convention-only today.
 
-## `.env.example` out of date (MEDIUM · TODO)
+## `.env.example` drift (MEDIUM · RESOLVED)
 
-- `.env.example` does not document `OPENAI_BASE_URL`, `SARVAM_API_KEY`/`SARVAM_STT_MODEL`/
-  `SARVAM_TTS_MODEL`/`SARVAM_VOICE`, `STT_PROVIDER`, `TTS_PROVIDER`, or the Exotel/AgentStream
-  keys that the live path requires; its commented model names (`gemini-2.5-flash`,
-  `saarika:v2`, `bulbul:v1`) diverge from `config.py` defaults (`gemini-3.6-flash`,
-  `saarika:v2.5`, `bulbul:v3`).
+- `.env.example` now documents `OPENAI_BASE_URL`, `SARVAM_API_KEY`/`SARVAM_STT_MODEL`/
+  `SARVAM_TTS_MODEL`/`SARVAM_VOICE`, `STT_PROVIDER`, `TTS_PROVIDER`, and the Exotel/
+  AgentStream keys; model/voice names now match `config.py` defaults. (VERIFIED.)
 
-## Raw `print()` in policy.py (LOW · TODO)
+## Raw `print()` in src (LOW · RESOLVED)
 
-- `src/receptionist/conversation/policy.py:17` prints sanitized prompt content via `print()`
-  instead of structlog. Should become a `logger.warning`. (INC-7.)
+- `policy.py` now logs `sanitized_prompt_content` via structlog (stripped-char count, not raw
+  text); the dormant `voice/exotel/worker.py` (which contained the last print) was deleted.
+  No `print()` remains in `src/`. (VERIFIED.)
 
-## Standalone Exotel worker not updated (LOW · TODO)
+## Standalone Exotel worker (LOW · RESOLVED)
 
-- `src/receptionist/adapters/voice/exotel/worker.py` (port 5001) still uses the old gap-based
-  silence logic and does not receive the VAD/tool-loop fixes. It is a separate, currently-unused
-  entrypoint; the active path is the API `/agentstream` route. Consider deleting or syncing it.
+- The dormant gap-based `voice/exotel/worker.py` (port 5001) was deleted; the active path is the
+  API `/agentstream` route (content-VAD + tool loop). (VERIFIED.)
 
-## Model-name drift (LOW · INFO)
+## Model-name drift (LOW · RESOLVED)
 
-- `config.py` defaults `gemini-3.6-flash`; docs and `.env.example` reference `gemini-2.5-flash`.
-  Unify when the model is finalized.
+- `.env.example` now matches `config.py` default `gemini-3.6-flash`. (VERIFIED.)
 
 ## Not yet demonstrated (UNVERIFIED · TODO)
 

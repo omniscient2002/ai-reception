@@ -1,0 +1,13 @@
+{
+  "name": "incident-response",
+  "description": "Produce an evidence-based incident report with root cause, mitigation, permanent fix, and regression tests.",
+  "whenToUse": "For a serious failure.",
+  "phases": [
+    {
+      "title": "Incident Report"
+    }
+  ],
+  "args": {
+    "evidence": "logs/timeline/observations"
+  }
+}

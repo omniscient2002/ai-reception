@@ -28,7 +28,7 @@ only composition.py wires adapters to services.`
 | Domain core | `src/receptionist/domain/` | scheduling, booking invariants, dates, intervals, languages, rbac |
 | Ports (canonical contracts) | `src/receptionist/ports/` | STT/LLM/TTS/telephony/messaging/calendar/billing/storage/identity/email protocols + canonical DTOs |
 | Application layer | `src/receptionist/application/` | booking/availability/customer/calendar/billing/dsr/usage/api-key services, `uow.py`, `dto.py` |
-| Conversation engine | `src/receptionist/conversation/` | `agent.py` (ConversationAgent, `run_turn` tool loop, `handle_turn`, confirmation guard), `realtime.py`, `state_machine.py`, `policy.py`, `tools/` |
+| Conversation engine | `src/receptionist/conversation/` | `agent.py` (ConversationAgent, `run_turn` tool loop, `handle_turn`, confirmation guard), `policy.py`, `tools/` |
 | Tool router | `src/receptionist/conversation/tools/router.py` | `execute_tool` + 9 handlers (authz→validate→idempotency→tx→audit) |
 | Adapters | `src/receptionist/adapters/` | STT (deepgram, sarvam), LLM (gemini, openai, router), TTS (sarvam, elevenlabs), telephony (exotel, plivo), voice (vapi, livekit, exotel/agentstream), messaging, calendar, billing, storage, identity |
 | Infrastructure | `src/receptionist/infrastructure/` | `db/` (engine, models, repos), `redis_client.py`, `rate_limit.py`, `outbox/dispatcher.py` |

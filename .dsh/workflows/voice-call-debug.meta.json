@@ -1,0 +1,40 @@
+{
+  "name": "voice-call-debug",
+  "description": "Walk the live voice pipeline stage by stage using evidence and timestamps to find the first failing boundary.",
+  "whenToUse": "When a call fails, is silent, drops audio, or a stage errors.",
+  "phases": [
+    {
+      "title": "Telephony"
+    },
+    {
+      "title": "Media"
+    },
+    {
+      "title": "STT"
+    },
+    {
+      "title": "Turn Detection"
+    },
+    {
+      "title": "Conversation State"
+    },
+    {
+      "title": "LLM"
+    },
+    {
+      "title": "Tools"
+    },
+    {
+      "title": "TTS"
+    },
+    {
+      "title": "Playback"
+    },
+    {
+      "title": "Termination"
+    }
+  ],
+  "args": {
+    "evidence": "logs/timestamps/observations for the failing call"
+  }
+}

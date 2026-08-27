@@ -25,8 +25,8 @@ ai-reciption/
 │   │   ├── billing/  integrations/  tenancy/
 │   │   ├── uow.py                  # UnitOfWork: session, tenant GUC, outbox
 │   │   └── authz.py                # require(ctx, permission)
-│   ├── conversation/               # OUR engine
-│   │   ├── engine.py  state_machine.py  transitions.py
+│   ├── conversation/               # OUR engine (actual prototype: agent.py, policy.py, tools/)
+│   │   ├── engine.py  state_machine.py  transitions.py  # reference design; not in prototype
 │   │   ├── policy_compiler.py      # canonical policy → vapi/openai/… payloads
 │   │   ├── context_builder.py      # per-turn prompt context (whitelist fields)
 │   │   └── tools/                  # registry, router, schemas.py, handlers

@@ -105,6 +105,38 @@ docker logs ai-reciption-api-1   # structlog JSON; grep agentstream_* / llm_* / 
 - Record decisions as `What → Why → Evidence → Alternatives → Trade-offs → Result`; never invent
   rationale not supported by repo/history/session evidence.
 
+## Company operating system (DSH)
+
+This repository is operated as a small software company. DSH is the engineering orchestrator
+(preset `cto-orchestrator`), not merely a coding chatbot. The operating system layers, in
+separation-of-concerns order:
+
+- **AGENTS.md** (this file) — permanent rules. **Skills** — reusable procedures (`.dsh/skills/`).
+- **Roles** — subagent mandates (`.dsh/roles/`). **Workflows** — multi-agent orchestration (`.dsh/workflows/`).
+- **Docs** — institutional knowledge (`docs/company`, `docs/product`, `docs/architecture`,
+  `docs/engineering`, `docs/security`, `docs/operations`, `docs/project-management`).
+- **ADRs** — decisions + rationale (`docs/architecture/decisions/`). **Session logs** — execution
+  history (`docs/project-management/sessions/`). **Incidents** — failure analysis
+  (`docs/operations/incidents/`).
+- **State** — current execution (`.company/`). **Source + tests** — implementation truth.
+
+Full operating model (roles, workflows, models, permissions, usage):
+`docs/COMPANY_AI_OPERATING_SYSTEM.md`.
+
+## Operating principles (permanent)
+
+- Inspect before modifying; evidence before assumptions; label claims **VERIFIED / INFERRED /**
+  **UNVERIFIED** and cite files/symbols for important findings.
+- Never invent APIs, provider behavior, or business data; never hallucinate caller or business facts.
+- Never claim tested / fixed / working / secure / production-ready without executed evidence.
+- Never hide failures; never weaken requirements to make a test pass.
+- Treat telephony, STT, LLM, TTS, and playback as separate failure boundaries (one stage failing
+  degrades gracefully without crashing the others).
+- Keep provider integrations replaceable behind `ports/`; the 20 rules in
+  `docs/architecture/17-adrs-checklist-rules.md` remain supreme.
+- Important decisions → ADR; incidents → incident report. Review final `git status`/`git diff`
+  before finishing and report remaining risks honestly.
+
 ## Known issues & next actions
 
 See `docs/KNOWN_ISSUES.md` (streaming/latency, model choice, `import-linter`, `.env.example`

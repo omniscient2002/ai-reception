@@ -96,6 +96,51 @@ invents rationale.
 - **Evidence**: traceback in `docker logs`.
 - **Result**: resolution runs (VERIFIED).
 
+### D-08: Authoritative confirmation + /v1/agent/turn fail-closed (→ ADR-004)
+- **What**: positive confirmations are authored server-side from the committed booking's
+  `confirmation_code`; `/v1/agent/turn` no longer accepts client `tool_results`.
+- **Why**: invariant #2 (never speak "confirmed" without a committed transaction); a client-supplied
+  `status=="success"` could mint a confirmation without a DB write.
+- **Result**: guard + API fail closed (VERIFIED: `test_agent_turn_cannot_mint_confirmation_from_client_status`).
+
+### D-09: Outbox delivery lifecycle (→ ADR-005)
+- **What**: `PENDING → DISPATCHED → DONE|FAILED` with exponential backoff, terminal failure log,
+  and housekeeping deletes.
+- **Why**: `DONE` was never written (unbounded growth) and failures were silently dropped.
+- **Result**: terminal states + `outbox_failed` log (VERIFIED: `test_outbox`).
+
+### D-10: Referential integrity + tenant-local booking day (→ ADR-006)
+- **What**: migration 0010 (tenant_id + booking-core FKs) and migration 0011
+  (`appointments.appointment_day` denormalized from `Tenant.timezone`, unique index on it).
+- **Why**: constraints are the correctness layer; the old one-per-day index hardcoded
+  `Asia/Kolkata` and was wrong for any other tenant timezone.
+- **Result**: orphaned rows structurally impossible; one-per-day honors per-tenant timezone
+  (VERIFIED: non-IST constraint test).
+
+### D-11: Dead defensive layer activated
+- **What**: `per_call_limit` now enforced in `run_turn` (TOOL_CALL_LIMIT_EXCEEDED);
+  `assert_bookable` re-applied in reschedule; reschedule releases the consumed hold; cancel-by-date
+  chooses the earliest deterministically (join fix).
+- **Why**: the layer was defined but dead (never enforced) or had a broken join.
+- **Result**: VERIFIED (unit + integration tests).
+
+### D-12: Dead-code removal
+- **What**: deleted dormant LiveKit cluster (5 files), `conversation/realtime.py`,
+  `conversation/state_machine.py`, `domain/dates.py`, `SqlAppointmentRepository`, dead LiveKit
+  config fields, and `livekit-agents`/`livekit-plugins-silero`/`tenacity` deps; kept the
+  AgentStream PCM/WAV `_audio` helpers.
+- **Why**: unreachable code produced false coverage signal; `build_realtime_agent` was never called.
+- **Result**: `mypy --strict` 122 → 114 files; full suite green (237 passed).
+
+### D-13: Negation-aware confirmation detector + non-English eval
+- **What**: `mentions_confirmation` strips direct negations ("not book", "won't confirm") so a
+  reply denying a booking is not flagged as a fabrication; 6 native-script eval cases added
+  (Tamil/Telugu/Bengali/Hinglish/Punjabi).
+- **Why**: the naive regex flagged "I will not book" as a confirmation claim (fail-closed but wrong);
+  native-script coverage was absent.
+- **Result**: VERIFIED (scorer unit tests + dataset); native-script negation remains conservative
+  (documented).
+
 ## C. Decisions NOT made / deferred
 
 - Streaming STT/LLM/TTS (latency) — deferred; see `KNOWN_ISSUES.md` and `docs/architecture/02`.

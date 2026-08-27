@@ -1,0 +1,14 @@
+{
+  "name": "release",
+  "description": "Run the release gate and produce a release report with rollback plan.",
+  "whenToUse": "Before tagging or shipping a release.",
+  "phases": [
+    {
+      "title": "Release Gate"
+    },
+    {
+      "title": "Release Report"
+    }
+  ],
+  "args": {}
+}
