@@ -67,3 +67,19 @@ def test_calendar_capability_declaration_matches_adapter() -> None:
     assert cap.reconciliation is ReconciliationLevel.STRONG
     assert cap.lookup_key is LookupKeyKind.CLIENT_DERIVED
     assert cap.async_acceptance is False
+
+
+def test_whatsapp_capability_declaration_matches_adapter() -> None:
+    from spine.domain.effects import (
+        IdempotencyLevel,
+        LookupKeyKind,
+        ReconciliationLevel,
+        capabilities_for,
+    )
+
+    cap = capabilities_for("whatsapp", "whatsapp.send")
+    assert cap is not None
+    assert cap.idempotency is IdempotencyLevel.NONE
+    assert cap.reconciliation is ReconciliationLevel.NONE
+    assert cap.lookup_key is LookupKeyKind.SERVER_DERIVED
+    assert cap.async_acceptance is True

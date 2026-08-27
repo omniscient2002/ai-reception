@@ -27,6 +27,7 @@ from spine.domain.effects import (
 from spine.infra.effects_repo import (
     DONE,
     FAILED,
+    PENDING_EXTERNAL,
     REQUIRES_RECONCILIATION,
     EffectAttemptRepository,
     EffectStateRepository,
@@ -131,6 +132,8 @@ class Dispatcher:
             await self._states.settle(claimed.effect_key, token, status=DONE)
         elif result.status is EffectStatus.FAILED:
             await self._states.settle(claimed.effect_key, token, status=FAILED)
+        elif result.status is EffectStatus.ACCEPTED:
+            await self._states.settle(claimed.effect_key, token, status=PENDING_EXTERNAL)
         else:
             await self._states.settle(claimed.effect_key, token, status=REQUIRES_RECONCILIATION)
         return True

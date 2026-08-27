@@ -40,6 +40,7 @@ class EffectId:
 
 
 class EffectStatus(str, Enum):
+    ACCEPTED = "ACCEPTED"    # request acknowledged; external effect not yet confirmed
     SUCCEEDED = "SUCCEEDED"
     FAILED = "FAILED"
     UNKNOWN = "UNKNOWN"  # may have landed → reconciliation, never blind retry
@@ -134,6 +135,9 @@ class EffectIntent:
         payload_fingerprint = hashlib.sha256(
             repr(sorted(payload.items())).encode()
         ).hexdigest()
+        if account_id is None:
+            raw = payload.get("account_id")
+            account_id = str(raw) if raw is not None else None
         # Provider-facing idempotency identity: stable for this (provider, effect), so a
         # provider retry of the same effect carries the same key.
         provider_key = IdempotencyIdentity(
@@ -235,8 +239,18 @@ CALENDAR_CAPABILITIES: dict[str, ProviderCapabilities] = {
     ),
 }
 
+WHATSAPP_CAPABILITIES: dict[str, ProviderCapabilities] = {
+    "whatsapp.send": ProviderCapabilities(
+        idempotency=IdempotencyLevel.NONE,
+        reconciliation=ReconciliationLevel.NONE,
+        lookup_key=LookupKeyKind.SERVER_DERIVED,
+        async_acceptance=True,
+    ),
+}
+
 PROVIDER_CAPABILITIES: dict[str, dict[str, ProviderCapabilities]] = {
     "calendar": CALENDAR_CAPABILITIES,
+    "whatsapp": WHATSAPP_CAPABILITIES,
 }
 
 
