@@ -144,3 +144,79 @@ DEFAULT_MANIFEST: EffectManifest = {
         EffectDefinition("email.send", "email"),
     ),
 }
+
+
+# --- Phase 2: transmission state, reconciliation, and operation-scoped capabilities ---
+
+
+class TransmissionState(str, Enum):
+    """How far the request got (the adapter's own record, never inferred by the caller)."""
+
+    NOT_SENT = "NOT_SENT"              # nothing written to the socket
+    SENDING = "SENDING"                # partial bytes written
+    SENT = "SENT"                      # full request written, awaiting response
+    RESPONSE_RECEIVED = "RESPONSE_RECEIVED"
+
+
+class ReconciliationVerdict(str, Enum):
+    MATCH = "MATCH"        # observed object exactly matches the expected logical effect
+    FAILED = "FAILED"      # provider explicitly reports failure
+    MISSING = "MISSING"    # object not found
+    DRIFT = "DRIFT"        # object exists but content/owner mismatches
+    UNKNOWN = "UNKNOWN"    # cannot determine
+
+
+@dataclass(frozen=True)
+class ReconciliationOutcome:
+    verdict: ReconciliationVerdict
+    provider_reference: str | None = None
+    detail: dict[str, Any] | None = None
+
+
+class IdempotencyLevel(str, Enum):
+    NONE = "NONE"
+    PARTIAL = "PARTIAL"
+    STRONG = "STRONG"
+
+
+class ReconciliationLevel(str, Enum):
+    NONE = "NONE"
+    PARTIAL = "PARTIAL"
+    STRONG = "STRONG"
+
+
+class LookupKeyKind(str, Enum):
+    CLIENT_DERIVED = "CLIENT_DERIVED"  # reconcilable even after a lost response
+    SERVER_DERIVED = "SERVER_DERIVED"  # only reconcilable if the reference was received
+    NONE = "NONE"
+
+
+@dataclass(frozen=True)
+class ProviderCapabilities:
+    """Operation-scoped capabilities for one (provider, operation) pair."""
+
+    idempotency: IdempotencyLevel
+    reconciliation: ReconciliationLevel
+    lookup_key: LookupKeyKind
+    async_acceptance: bool = False
+    retry_on_known_failure: bool = False
+
+
+# Operation-scoped capabilities registry: { provider: { effect_type: ProviderCapabilities } }.
+# Calendar insert is synchronous and idempotency is PARTIAL (client event id; collisions may
+# not be detected) — reconciliation is the primary correctness mechanism.
+CALENDAR_CAPABILITIES: dict[str, ProviderCapabilities] = {
+    "calendar.sync": ProviderCapabilities(
+        idempotency=IdempotencyLevel.PARTIAL,
+        reconciliation=ReconciliationLevel.STRONG,
+        lookup_key=LookupKeyKind.CLIENT_DERIVED,
+    ),
+}
+
+PROVIDER_CAPABILITIES: dict[str, dict[str, ProviderCapabilities]] = {
+    "calendar": CALENDAR_CAPABILITIES,
+}
+
+
+def capabilities_for(provider: str, effect_type: str) -> ProviderCapabilities | None:
+    return PROVIDER_CAPABILITIES.get(provider, {}).get(effect_type)

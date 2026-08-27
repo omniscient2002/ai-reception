@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from spine.domain.effects import EffectIntent, EffectResult
+from spine.domain.effects import EffectIntent, EffectResult, ReconciliationOutcome
 
 
 class SideEffectHandler(Protocol):
@@ -20,7 +20,12 @@ class SideEffectHandler(Protocol):
 
 
 class EffectObserver(Protocol):
-    """Reads the provider's *actual* state for an effect (used by reconciliation)."""
+    """Reads the provider's *actual* state for an effect (used by reconciliation).
 
-    async def read_observed(self, intent: EffectIntent) -> EffectResult:
+    Returns a ``ReconciliationOutcome`` — not an ``EffectResult`` — because reconciliation
+    must distinguish *match* from *exists-but-mismatched* and *missing*, not merely report a
+    status.
+    """
+
+    async def read_observed(self, intent: EffectIntent) -> ReconciliationOutcome:
         ...

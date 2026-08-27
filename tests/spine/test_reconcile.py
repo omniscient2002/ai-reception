@@ -82,9 +82,9 @@ async def test_reconcile_bounded_then_escalates(spine_session_factory) -> None:
     provider.set_behavior("calendar.sync", "ambiguous")
     # observer never learns the truth
     async def unknown(intent):
-        from spine.domain.effects import EffectResult, EffectStatus
+        from spine.domain.effects import ReconciliationOutcome, ReconciliationVerdict
 
-        return EffectResult(intent.effect_id, EffectStatus.UNKNOWN)
+        return ReconciliationOutcome(ReconciliationVerdict.UNKNOWN)
 
     provider.read_observed = unknown  # type: ignore[method-assign]
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from datetime import UTC, datetime
 
-from spine.domain.effects import EffectStatus
+from spine.domain.effects import ReconciliationVerdict
 from spine.infra.effects_repo import (
     DONE,
     FAILED,
@@ -58,7 +58,7 @@ class Reconciler:
             return False
         intent = reconstruct_intent(state, self._now())
         try:
-            observed = await self._observer.read_observed(intent)
+            outcome = await self._observer.read_observed(intent)
         except Exception:
             # reconciliation itself failed → stay REQUIRES_RECONCILIATION; the bounded counter
             # (already incremented by claim_reconciliation) drives escalation to human review.
@@ -67,14 +67,19 @@ class Reconciler:
         await self._attempts.append(
             tenant_id=state.tenant_id, effect_key=state.effect_key,
             attempt_number=state.reconciliation_attempts + 1,
-            observed_status=f"RECONCILED:{observed.status.value}",
-            provider_reference=observed.provider_reference, detail=observed.detail,
+            observed_status=f"RECONCILED:{outcome.verdict.value}",
+            provider_reference=outcome.provider_reference, detail=outcome.detail,
         )
-        if observed.status is EffectStatus.SUCCEEDED:
+        if outcome.verdict is ReconciliationVerdict.MATCH:
             await self._states.settle_reconciliation(state.effect_key, status=DONE)
-        elif observed.status is EffectStatus.FAILED:
+        elif outcome.verdict is ReconciliationVerdict.FAILED:
             await self._states.settle_reconciliation(state.effect_key, status=FAILED)
-        else:
-            # still UNKNOWN → the bounded counter handles escalation.
+        elif outcome.verdict is ReconciliationVerdict.DRIFT:
+            # object exists but mismatched / wrong owner → never treat as success; surface to a human.
+            await self._states.escalate(state.effect_key, self._now())
+        elif outcome.verdict is ReconciliationVerdict.MISSING:
+            # object definitively absent → the effect did not occur; settle as FAILED (human can re-run).
+            await self._states.settle_reconciliation(state.effect_key, status=FAILED)
+        else:  # UNKNOWN → the bounded counter handles escalation.
             await self._states.settle_reconciliation(state.effect_key, status=REQUIRES_RECONCILIATION)
         return True
