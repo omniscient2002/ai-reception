@@ -97,7 +97,7 @@ class WhatsAppAdapter:
             raise RetryableEffectError(f"whatsapp backend error: {response.status_code}")
         raise AmbiguousEffectError(f"unexpected whatsapp response: {response.status_code}")
 
-    async def read_observed(self, intent: EffectIntent) -> ReconciliationOutcome:
+    async def read_observed(self, intent: EffectIntent, provider_reference: str | None = None) -> ReconciliationOutcome:
         # No pull endpoint → cannot establish external truth → UNKNOWN (escalates to human).
         return ReconciliationOutcome(ReconciliationVerdict.UNKNOWN, detail={"reason": "whatsapp has no pull reconciliation"})
 

@@ -27,11 +27,11 @@ class RoutingEffectObserver:
     def __init__(self, observers: dict[str, EffectObserver]) -> None:
         self._observers = observers
 
-    async def read_observed(self, intent: EffectIntent) -> ReconciliationOutcome:
+    async def read_observed(self, intent: EffectIntent, provider_reference: str | None = None) -> ReconciliationOutcome:
         observer = self._observers.get(intent.provider)
         if observer is None:
             return ReconciliationOutcome(
                 ReconciliationVerdict.UNKNOWN,
                 detail={"reason": f"no observer for provider {intent.provider!r}"},
             )
-        return await observer.read_observed(intent)
+        return await observer.read_observed(intent, provider_reference)

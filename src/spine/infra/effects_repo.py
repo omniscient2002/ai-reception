@@ -147,7 +147,7 @@ class EffectStateRepository:
             result = await session.execute(
                 select(EffectStateRow)
                 .where(
-                    EffectStateRow.status == REQUIRES_RECONCILIATION,
+                    EffectStateRow.status.in_([REQUIRES_RECONCILIATION, PENDING_EXTERNAL]),
                     (EffectStateRow.next_retry_at.is_(None)) | (EffectStateRow.next_retry_at <= now),
                     EffectStateRow.reconciliation_attempts < EffectStateRow.max_reconciliation_attempts,
                 )
@@ -161,7 +161,7 @@ class EffectStateRepository:
             result = await session.execute(
                 select(EffectStateRow)
                 .where(
-                    EffectStateRow.status == REQUIRES_RECONCILIATION,
+                    EffectStateRow.status.in_([REQUIRES_RECONCILIATION, PENDING_EXTERNAL]),
                     EffectStateRow.reconciliation_attempts >= EffectStateRow.max_reconciliation_attempts,
                 )
                 .limit(limit)
@@ -175,7 +175,7 @@ class EffectStateRepository:
                 update(EffectStateRow)
                 .where(
                     EffectStateRow.effect_key == effect_key,
-                    EffectStateRow.status == REQUIRES_RECONCILIATION,
+                    EffectStateRow.status.in_([REQUIRES_RECONCILIATION, PENDING_EXTERNAL]),
                     EffectStateRow.reconciliation_attempts < EffectStateRow.max_reconciliation_attempts,
                 )
                 .values(
@@ -188,12 +188,23 @@ class EffectStateRepository:
             return result.first() is not None
 
     async def settle_reconciliation(self, effect_key: str, *, status: str, error: str | None = None) -> None:
+        """Settle a reconciling effect. Terminal statuses clear the backoff; a "waiting" status
+        preserves it (so delivery polling does not hot-loop)."""
         async with self._factory() as session:
-            await session.execute(
-                update(EffectStateRow)
-                .where(EffectStateRow.effect_key == effect_key, EffectStateRow.status == REQUIRES_RECONCILIATION)
-                .values(status=status, next_retry_at=None, last_error=error)
-            )
+            if status in (DONE, FAILED):
+                await session.execute(
+                    update(EffectStateRow)
+                    .where(EffectStateRow.effect_key == effect_key,
+                           EffectStateRow.status.in_([REQUIRES_RECONCILIATION, PENDING_EXTERNAL]))
+                    .values(status=status, next_retry_at=None, last_error=error)
+                )
+            else:
+                await session.execute(
+                    update(EffectStateRow)
+                    .where(EffectStateRow.effect_key == effect_key,
+                           EffectStateRow.status.in_([REQUIRES_RECONCILIATION, PENDING_EXTERNAL]))
+                    .values(status=status, last_error=error)
+                )
             await session.commit()
 
     async def escalate(self, effect_key: str, now: datetime) -> None:
@@ -209,6 +220,17 @@ class EffectStateRepository:
 class EffectAttemptRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
         self._factory = session_factory
+
+    async def latest_reference(self, effect_key: str) -> str | None:
+        """The provider reference (e.g. MessageId) from the latest attempt, if any."""
+        async with self._factory() as session:
+            row = (await session.execute(
+                select(EffectAttemptRow.provider_reference)
+                .where(EffectAttemptRow.effect_key == effect_key, EffectAttemptRow.provider_reference.is_not(None))
+                .order_by(EffectAttemptRow.created_at.desc())
+                .limit(1)
+            )).first()
+            return row[0] if row is not None else None
 
     async def append(
         self,

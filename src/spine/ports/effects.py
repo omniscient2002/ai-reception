@@ -24,8 +24,9 @@ class EffectObserver(Protocol):
 
     Returns a ``ReconciliationOutcome`` — not an ``EffectResult`` — because reconciliation
     must distinguish *match* from *exists-but-mismatched* and *missing*, not merely report a
-    status.
+    status. ``provider_reference`` is the server-derived reference (e.g. a MessageId) captured
+    from a prior accepted/succeeded attempt, when the provider's lookup is keyed on it.
     """
 
-    async def read_observed(self, intent: EffectIntent) -> ReconciliationOutcome:
+    async def read_observed(self, intent: EffectIntent, provider_reference: str | None = None) -> ReconciliationOutcome:
         ...

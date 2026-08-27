@@ -120,7 +120,7 @@ class GoogleCalendarAdapter:
             raise RetryableEffectError(f"calendar backend error: {response.status_code}")
         raise AmbiguousEffectError(f"unexpected calendar response: {response.status_code}")
 
-    async def read_observed(self, intent: EffectIntent) -> ReconciliationOutcome:
+    async def read_observed(self, intent: EffectIntent, provider_reference: str | None = None) -> ReconciliationOutcome:
         try:
             calendar_id, headers = self._auth(intent)
         except NonRetryableEffectError:

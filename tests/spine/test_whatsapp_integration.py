@@ -48,7 +48,7 @@ def _build(spine_session_factory, adapter):
     dispatcher = Dispatcher(states, attempts, RoutingEffectHandler({"whatsapp": adapter}),
                             MANIFEST, spine_session_factory, now=lambda: datetime.now(UTC))
     reconciler = Reconciler(states, attempts, RoutingEffectObserver({"whatsapp": adapter}),
-                            now=lambda: datetime.now(UTC))
+                            now=lambda: datetime.now(UTC), backoff_seconds=0)
     return dispatcher, reconciler
 
 

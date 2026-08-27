@@ -248,9 +248,19 @@ WHATSAPP_CAPABILITIES: dict[str, ProviderCapabilities] = {
     ),
 }
 
+SES_CAPABILITIES: dict[str, ProviderCapabilities] = {
+    "email.send": ProviderCapabilities(
+        idempotency=IdempotencyLevel.NONE,
+        reconciliation=ReconciliationLevel.PARTIAL,
+        lookup_key=LookupKeyKind.SERVER_DERIVED,
+        async_acceptance=True,
+    ),
+}
+
 PROVIDER_CAPABILITIES: dict[str, dict[str, ProviderCapabilities]] = {
     "calendar": CALENDAR_CAPABILITIES,
     "whatsapp": WHATSAPP_CAPABILITIES,
+    "email": SES_CAPABILITIES,
 }
 
 

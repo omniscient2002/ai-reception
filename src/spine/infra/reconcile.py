@@ -14,7 +14,6 @@ from spine.domain.effects import ReconciliationVerdict
 from spine.infra.effects_repo import (
     DONE,
     FAILED,
-    REQUIRES_RECONCILIATION,
     EffectAttemptRepository,
     EffectStateRepository,
     reconstruct_intent,
@@ -57,10 +56,11 @@ class Reconciler:
         if not claimed:
             return False
         intent = reconstruct_intent(state, self._now())
+        provider_reference = await self._attempts.latest_reference(state.effect_key)
         try:
-            outcome = await self._observer.read_observed(intent)
+            outcome = await self._observer.read_observed(intent, provider_reference)
         except Exception:
-            # reconciliation itself failed → stay REQUIRES_RECONCILIATION; the bounded counter
+            # reconciliation itself failed → stay in the current status; the bounded counter
             # (already incremented by claim_reconciliation) drives escalation to human review.
             return True
 
@@ -80,6 +80,6 @@ class Reconciler:
         elif outcome.verdict is ReconciliationVerdict.MISSING:
             # object definitively absent → the effect did not occur; settle as FAILED (human can re-run).
             await self._states.settle_reconciliation(state.effect_key, status=FAILED)
-        else:  # UNKNOWN → the bounded counter handles escalation.
-            await self._states.settle_reconciliation(state.effect_key, status=REQUIRES_RECONCILIATION)
+        else:  # UNKNOWN → keep the current status (in flight); the bounded counter handles escalation.
+            await self._states.settle_reconciliation(state.effect_key, status=state.status)
         return True

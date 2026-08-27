@@ -44,7 +44,7 @@ class FakeEffectProvider:
         self.applied[intent.effect_id.key] = "WRONG" if behavior == "drift" else intent.payload_fingerprint
         return EffectResult(intent.effect_id, EffectStatus.SUCCEEDED, provider_reference=f"ref:{intent.effect_id.key}")
 
-    async def read_observed(self, intent: EffectIntent) -> ReconciliationOutcome:
+    async def read_observed(self, intent: EffectIntent, provider_reference: str | None = None) -> ReconciliationOutcome:
         key = intent.effect_id.key
         if key in self.applied:
             if self.applied[key] == intent.payload_fingerprint:
