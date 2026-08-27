@@ -9,6 +9,7 @@ AI Voice Receptionist (dental-first) — engineering record. Start here.
 
 | File | Purpose |
 |---|---|
+| [`MASTER.md`](MASTER.md) | **master reference — the whole Phases 1–8 system, every decision, the security model, and the file map. Read this first.** |
 | [`PROJECT.md`](PROJECT.md) | purpose, scope, requirements, status, goals, constraints |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | system architecture, components, data flow, the live Exotel voice path |
 | [`REQUIREMENTS.md`](REQUIREMENTS.md) | functional/non-functional requirements + implementation/test status |
