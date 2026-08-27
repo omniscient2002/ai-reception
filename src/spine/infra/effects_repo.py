@@ -47,6 +47,7 @@ class EffectStateRepository:
                     effect_type=intent.effect_type,
                     provider=intent.provider,
                     provider_idempotency_key=intent.provider_idempotency_key,
+                    account_id=intent.account_id,
                     desired_outcome=intent.desired_outcome,
                     payload=intent.payload,
                 )
@@ -248,4 +249,5 @@ def reconstruct_intent(state: EffectStateRow, now: datetime) -> EffectIntent:
         provider_idempotency_key=state.provider_idempotency_key,
         tenant_id=state.tenant_id,
         created_at=state.created_at or now,
+        account_id=state.account_id,
     )

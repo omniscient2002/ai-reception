@@ -131,6 +131,7 @@ class EffectStateRow(SpineBase):
     effect_type: Mapped[str] = mapped_column(String(64))
     provider: Mapped[str] = mapped_column(String(64))
     provider_idempotency_key: Mapped[str] = mapped_column(String(255))
+    account_id: Mapped[str | None] = mapped_column(String(128))
     desired_outcome: Mapped[str] = mapped_column(String(32), server_default="SUCCESS")
     payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
     status: Mapped[str] = mapped_column(String(32), server_default="PENDING")

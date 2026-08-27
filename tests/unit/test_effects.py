@@ -51,3 +51,19 @@ def test_intent_provider_idempotency_key_is_stable_and_provider_scoped() -> None
 def test_manifest_has_multiple_effects_for_booking() -> None:
     effects = DEFAULT_MANIFEST["BookingCreated"]
     assert {e.effect_type for e in effects} == {"calendar.sync", "whatsapp.send", "email.send"}
+
+
+def test_calendar_capability_declaration_matches_adapter() -> None:
+    from spine.domain.effects import (
+        IdempotencyLevel,
+        LookupKeyKind,
+        ReconciliationLevel,
+        capabilities_for,
+    )
+
+    cap = capabilities_for("calendar", "calendar.sync")
+    assert cap is not None
+    assert cap.idempotency is IdempotencyLevel.PARTIAL
+    assert cap.reconciliation is ReconciliationLevel.STRONG
+    assert cap.lookup_key is LookupKeyKind.CLIENT_DERIVED
+    assert cap.async_acceptance is False

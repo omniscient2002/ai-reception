@@ -29,7 +29,7 @@ async def _seed_event(spine_session_factory) -> tuple[uuid4, str]:
                                payload={"resource_id": str(uuid4()), "confirmation_code": "DM-1"})
         s.add(event)
         await s.commit()
-        return event.id, event.payload["confirmation_code"]
+        return event.id, event.payload["resource_id"]
 
 
 async def _status(spine_session_factory, effect_key: str) -> str:
@@ -55,12 +55,10 @@ async def test_success_flow_end_to_end(spine_session_factory) -> None:
 
     def respond(request):
         body = json.loads(request.content)
-        return httpx.Response(200, json={
-            "id": body["id"], "extendedProperties": {"shared": {"effectKey": body["extendedProperties"]["shared"]["effectKey"]}},
-        })
+        return httpx.Response(200, json={"id": body["id"], "extendedProperties": body["extendedProperties"]})
 
     respx.post(URL).mock(side_effect=respond)
-    adapter = GoogleCalendarAdapter(BASE)
+    adapter = _adapter()
     dispatcher, _ = _build(spine_session_factory, adapter)
     await dispatcher.materialize()
     await dispatcher.dispatch()
@@ -72,13 +70,13 @@ async def test_success_flow_end_to_end(spine_session_factory) -> None:
 @pytest.mark.asyncio
 async def test_ambiguous_then_reconcile_match(spine_session_factory) -> None:
     """Acceptance: provider creates the event, response is lost → UNKNOWN → reconcile → MATCH."""
-    event_id, _ = await _seed_event(spine_session_factory)
+    event_id, resource_id = await _seed_event(spine_session_factory)
     key = EffectId(event_id, "calendar.sync").key
 
     # POST: response lost (timeout) — the provider *did* create the event.
     respx.post(URL).mock(side_effect=httpx.ReadTimeout("lost response"))
 
-    adapter = GoogleCalendarAdapter(BASE)
+    adapter = _adapter()
     dispatcher, reconciler = _build(spine_session_factory, adapter)
     await dispatcher.materialize()
     await dispatcher.dispatch()
@@ -86,11 +84,10 @@ async def test_ambiguous_then_reconcile_match(spine_session_factory) -> None:
 
     # GET (reconcile): the event exists and matches.
     async def get_event(request):
-        # reconstruct the event id from the URL path
         event_id_from_url = str(request.url.path).rsplit("/", 1)[-1]
         return httpx.Response(200, json={
             "id": event_id_from_url,
-            "extendedProperties": {"shared": {"effectKey": key}},
+            "extendedProperties": {"shared": {"effectKey": key, "resourceId": resource_id}},
         })
 
     respx.get(url__regex=f"{BASE}/calendars/primary/events/.*").mock(side_effect=get_event)
@@ -106,7 +103,7 @@ async def test_ambiguous_then_reconcile_drift_escalates(spine_session_factory) -
     key = EffectId(event_id, "calendar.sync").key
 
     respx.post(URL).mock(side_effect=httpx.ReadTimeout("lost response"))
-    adapter = GoogleCalendarAdapter(BASE)
+    adapter = _adapter()
     dispatcher, reconciler = _build(spine_session_factory, adapter)
     await dispatcher.materialize()
     await dispatcher.dispatch()
@@ -120,3 +117,15 @@ async def test_ambiguous_then_reconcile_drift_escalates(spine_session_factory) -
     )
     await reconciler.reconcile()
     assert await _status(spine_session_factory, key) == "ESCALATED"
+
+
+class _Credentials:
+    def __init__(self, tokens: dict[tuple, str] | None = None) -> None:
+        self._tokens = tokens or {}
+
+    def resolve(self, account) -> str | None:
+        return self._tokens.get((account.provider, str(account.tenant_id), account.account_id), "x")
+
+
+def _adapter(base=BASE) -> GoogleCalendarAdapter:
+    return GoogleCalendarAdapter(base, _Credentials())

@@ -84,6 +84,21 @@ class EffectDefinition:
 
 
 @dataclass(frozen=True)
+class ProviderAccountRef:
+    """Canonical identity of the provider account an effect is bound to.
+
+    The effect is bound to (provider, tenant, account) at creation. Credentials are resolved
+    from this ref by a trusted resolver — never from the effect payload, and never from the
+    provider response. An effect created under account A must never be reconciled using
+    account B.
+    """
+
+    provider: str
+    tenant_id: UUID
+    account_id: str
+
+
+@dataclass(frozen=True)
 class EffectIntent:
     """What external effect we are trying to perform (logical intent, not an attempt)."""
 
@@ -97,6 +112,11 @@ class EffectIntent:
     provider_idempotency_key: str
     tenant_id: UUID
     created_at: datetime
+    account_id: str | None = None
+
+    @property
+    def account_ref(self) -> ProviderAccountRef:
+        return ProviderAccountRef(self.provider, self.tenant_id, self.account_id or "primary")
 
     @classmethod
     def derive(
@@ -108,6 +128,7 @@ class EffectIntent:
         payload: dict[str, Any],
         definition: EffectDefinition,
         now: datetime,
+        account_id: str | None = None,
     ) -> EffectIntent:
         effect_id = EffectId(event_id, definition.effect_type)
         payload_fingerprint = hashlib.sha256(
@@ -131,6 +152,7 @@ class EffectIntent:
             provider_idempotency_key=provider_key.key,
             tenant_id=tenant_id,
             created_at=now,
+            account_id=account_id,
         )
 
 
