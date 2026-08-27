@@ -112,3 +112,52 @@ class AggregateVersionRow(SpineBase):
 
     aggregate_key: Mapped[str] = mapped_column(String(255), primary_key=True)
     version: Mapped[int] = mapped_column(server_default=text("0"))
+
+
+class EffectStateRow(SpineBase):
+    """Latest-state projection for one logical effect (the dispatcher/reconciler work item).
+
+    This is the *mutable* current state. Historical observations are never overwritten — they
+    live in ``spine_effect_attempts`` (append-only). ``effect_key`` is the deterministic
+    internal effect identity (``event_id:effect_type``); fencing prevents a stale worker from
+    settling another worker's attempt.
+    """
+
+    __tablename__ = "spine_effect_state"
+
+    effect_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    event_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    effect_type: Mapped[str] = mapped_column(String(64))
+    provider: Mapped[str] = mapped_column(String(64))
+    provider_idempotency_key: Mapped[str] = mapped_column(String(255))
+    desired_outcome: Mapped[str] = mapped_column(String(32), server_default="SUCCESS")
+    payload: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    status: Mapped[str] = mapped_column(String(32), server_default="PENDING")
+    attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    max_attempts: Mapped[int] = mapped_column(server_default=text("5"))
+    next_retry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    worker: Mapped[str | None] = mapped_column(String(64))
+    fencing_token: Mapped[str | None] = mapped_column(String(64))
+    reconciliation_attempts: Mapped[int] = mapped_column(server_default=text("0"))
+    max_reconciliation_attempts: Mapped[int] = mapped_column(server_default=text("3"))
+    last_error: Mapped[str | None] = mapped_column(String(512))
+    escalated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"), onupdate=text("now()"))
+
+
+class EffectAttemptRow(SpineBase):
+    """Append-only observation timeline for an effect (never mutated)."""
+
+    __tablename__ = "spine_effect_attempts"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    effect_key: Mapped[str] = mapped_column(String(255))
+    attempt_number: Mapped[int] = mapped_column(server_default=text("0"))
+    observed_status: Mapped[str] = mapped_column(String(32))
+    provider_reference: Mapped[str | None] = mapped_column(String(255))
+    detail: Mapped[dict[str, Any]] = mapped_column(JSONB, server_default="{}")
+    error: Mapped[str | None] = mapped_column(String(512))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))

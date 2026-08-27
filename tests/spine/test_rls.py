@@ -144,6 +144,21 @@ async def test_guc_does_not_leak_across_transactions(spine_session_factory, spin
 
 
 @pytest.mark.asyncio
+async def test_rls_covers_effect_tables(spine_session_factory, spine_rls_session_factory) -> None:
+    from spine.infra.models import EffectStateRow
+
+    tenant_a, tenant_b = uuid4(), uuid4()
+    async with spine_session_factory() as s:
+        s.add(EffectStateRow(effect_key="k", tenant_id=tenant_b, event_id=uuid4(),
+                             effect_type="calendar.sync", provider="calendar",
+                             provider_idempotency_key="pk"))
+        await s.commit()
+
+    async with rls_session(spine_rls_session_factory, tenant_a) as s:
+        assert (await s.execute(select(EffectStateRow))).scalars().all() == []
+
+
+@pytest.mark.asyncio
 async def test_audit_is_append_only(spine_session_factory) -> None:
     """Audit rows cannot be updated or deleted, even via direct SQL (owner role)."""
     from spine.infra.models import ActionExecutionRow
