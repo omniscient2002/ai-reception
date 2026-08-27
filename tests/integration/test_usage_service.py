@@ -4,12 +4,19 @@ import pytest
 from sqlalchemy import select
 
 from receptionist.application import usage_service
-from receptionist.infrastructure.db.models import UsageRecord
+from receptionist.infrastructure.db.models import Tenant, UsageRecord
+
+
+async def _new_tenant(session) -> uuid.UUID:
+    t = Tenant(name="usage-test", timezone="Asia/Kolkata")
+    session.add(t)
+    await session.flush()
+    return t.id
 
 
 @pytest.mark.asyncio
 async def test_record_call_usage_is_idempotent_and_snapshots_cost(session):
-    tenant_id = uuid.uuid4()
+    tenant_id = await _new_tenant(session)
     call_id = uuid.uuid4()
     await usage_service.record_call_usage(
         session=session, tenant_id=tenant_id, call_id=call_id,
@@ -35,7 +42,7 @@ async def test_record_call_usage_is_idempotent_and_snapshots_cost(session):
 
 @pytest.mark.asyncio
 async def test_record_message_usage_snapshots_cost(session):
-    tenant_id = uuid.uuid4()
+    tenant_id = await _new_tenant(session)
     message_id = uuid.uuid4()
     await usage_service.record_message_usage(
         session=session, tenant_id=tenant_id, message_id=message_id,

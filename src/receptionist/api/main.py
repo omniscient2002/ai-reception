@@ -1,6 +1,7 @@
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 import structlog
@@ -12,7 +13,10 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from receptionist import telemetry
 from receptionist.api.routes import admin, agent, agentstream, health, webhooks_razorpay, webhooks_vapi
 from receptionist.config import get_settings
+from receptionist.infrastructure.http import close_shared_client
 from receptionist.logging import bind_context, clear_context, setup_logging
+
+logger = structlog.get_logger(__name__)
 
 STATIC_DIR = Path(__file__).parent.parent / "static"
 
@@ -40,7 +44,12 @@ def create_app() -> FastAPI:
     telemetry.setup_telemetry(settings)
     setup_logging(settings.log_level)
 
-    app = FastAPI(title="Receptionist API")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        await close_shared_client()
+
+    app = FastAPI(title="Receptionist API", lifespan=lifespan)
     telemetry.instrument_fastapi(app)
     from receptionist.infrastructure.db import engine as db_engine
 
@@ -59,6 +68,7 @@ def create_app() -> FastAPI:
     async def global_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         ctx = structlog.contextvars.get_contextvars()
         request_id = ctx.get("request_id", str(uuid.uuid4()))
+        logger.exception("unhandled_request_error", request_id=request_id, method=request.method, path=request.url.path)
         return _problem(500, "Internal Server Error", "INTERNAL_SERVER_ERROR", request_id)
 
     from receptionist.domain.rbac import AuthorizationError

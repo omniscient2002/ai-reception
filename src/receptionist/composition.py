@@ -21,9 +21,8 @@ from receptionist.adapters.telephony.plivo import PlivoAdapter
 from receptionist.adapters.tts.elevenlabs import ElevenLabsAdapter
 from receptionist.adapters.tts.sarvam import SarvamTTSAdapter
 from receptionist.conversation.agent import ConversationAgent
-from receptionist.conversation.realtime import RealtimeAgent
 from receptionist.ports.calendar import CalendarProvider
-from receptionist.ports.canonical import PermanentError, VoiceSpec
+from receptionist.ports.canonical import PermanentError
 from receptionist.ports.email import EmailProvider
 from receptionist.ports.identity import IdentityProvider
 from receptionist.ports.llm import LLMProvider
@@ -84,16 +83,6 @@ def build_agent(settings: Any) -> ConversationAgent | None:
     if llm is None:
         return None
     return ConversationAgent(llm)
-
-
-def build_realtime_agent(settings: Any, *, policy: str, voice: VoiceSpec,
-                         execute_tool: Any) -> RealtimeAgent | None:
-    agent = build_agent(settings)
-    stt = build_stt_provider(settings)
-    tts = build_tts_provider(settings)
-    if agent is None or stt is None or tts is None:
-        return None
-    return RealtimeAgent(agent=agent, stt=stt, tts=tts, policy=policy, voice=voice, execute_tool=execute_tool)
 
 
 def build_stt_provider(settings: Any) -> STTProvider | None:

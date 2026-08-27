@@ -11,8 +11,13 @@ def _headers() -> dict[str, str]:
     return {"Authorization": f"Bearer {secret}"}
 
 
-def _tomorrow_iso() -> str:
-    return (datetime.now(UTC) + timedelta(days=1)).date().isoformat()
+def _next_open_day_iso() -> str:
+    """Next day the clinic is open: BusinessHours are seeded Mon-Sat (weekday 0-5),
+    so a Sunday (weekday 6) has no availability and would make offers empty."""
+    d = datetime.now(UTC).date() + timedelta(days=1)
+    while d.weekday() == 6:
+        d += timedelta(days=1)
+    return d.isoformat()
 
 
 @pytest.mark.asyncio
@@ -28,7 +33,7 @@ async def test_check_availability_resolves_doctor_by_name(client, seeded):
                 "arguments": {
                     "service_name": "Dental Cleaning",
                     "doctor_name": "Rao",
-                    "preferred_date": _tomorrow_iso(),
+                    "preferred_date": _next_open_day_iso(),
                     "time_window": "any",
                 },
             }],
@@ -55,7 +60,7 @@ async def test_check_availability_unknown_doctor_rejected(client, seeded):
                 "arguments": {
                     "service_name": "Dental Cleaning",
                     "doctor_name": "NonexistentDoctor",
-                    "preferred_date": _tomorrow_iso(),
+                    "preferred_date": _next_open_day_iso(),
                     "time_window": "any",
                 },
             }],

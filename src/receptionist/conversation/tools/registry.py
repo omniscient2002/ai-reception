@@ -143,3 +143,11 @@ TOOLS = [
         per_call_limit=3
     ),
 ]
+
+
+def per_call_limit(tool_name: str) -> int | None:
+    """Per-call invocation cap for a tool, or None if the tool is unknown."""
+    for tool in TOOLS:
+        if tool.name == tool_name:
+            return tool.per_call_limit
+    return None

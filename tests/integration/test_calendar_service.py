@@ -6,8 +6,15 @@ import pytest
 from sqlalchemy import select
 
 from receptionist.application import calendar_service
-from receptionist.infrastructure.db.models import ExternalResourceMapping
+from receptionist.infrastructure.db.models import ExternalResourceMapping, Tenant
 from receptionist.ports.calendar import CanonicalCalendarEvent, ExternalId
+
+
+async def _new_tenant(session) -> uuid.UUID:
+    t = Tenant(name="cal-test", timezone="Asia/Kolkata")
+    session.add(t)
+    await session.flush()
+    return t.id
 
 
 class FakeCalendarProvider:
@@ -46,7 +53,7 @@ async def test_sync_created_writes_mapping_and_calls_provider(session):
     provider = FakeCalendarProvider()
     appointment_id = uuid.uuid4()
     await calendar_service.sync_appointment_created(
-        session=session, tenant_id=uuid.uuid4(), appointment_id=appointment_id,
+        session=session, tenant_id=await _new_tenant(session), appointment_id=appointment_id,
         provider=provider, connection=_connection(), event=_event(),
     )
     await session.commit()
@@ -61,7 +68,7 @@ async def test_sync_created_writes_mapping_and_calls_provider(session):
 @pytest.mark.asyncio
 async def test_sync_created_is_idempotent(session):
     provider = FakeCalendarProvider()
-    tenant_id = uuid.uuid4()
+    tenant_id = await _new_tenant(session)
     appointment_id = uuid.uuid4()
     await calendar_service.sync_appointment_created(
         session=session, tenant_id=tenant_id, appointment_id=appointment_id,
@@ -81,7 +88,7 @@ async def test_sync_updated_falls_back_to_create(session):
     provider = FakeCalendarProvider()
     appointment_id = uuid.uuid4()
     await calendar_service.sync_appointment_updated(
-        session=session, tenant_id=uuid.uuid4(), appointment_id=appointment_id,
+        session=session, tenant_id=await _new_tenant(session), appointment_id=appointment_id,
         provider=provider, connection=_connection(), event=_event(),
     )
     await session.commit()
@@ -92,7 +99,7 @@ async def test_sync_updated_falls_back_to_create(session):
 @pytest.mark.asyncio
 async def test_sync_updated_updates_existing_mapping(session):
     provider = FakeCalendarProvider()
-    tenant_id = uuid.uuid4()
+    tenant_id = await _new_tenant(session)
     appointment_id = uuid.uuid4()
     await calendar_service.sync_appointment_created(
         session=session, tenant_id=tenant_id, appointment_id=appointment_id,
@@ -114,7 +121,7 @@ async def test_sync_updated_updates_existing_mapping(session):
 @pytest.mark.asyncio
 async def test_sync_deleted_removes_mapping(session):
     provider = FakeCalendarProvider()
-    tenant_id = uuid.uuid4()
+    tenant_id = await _new_tenant(session)
     appointment_id = uuid.uuid4()
     await calendar_service.sync_appointment_created(
         session=session, tenant_id=tenant_id, appointment_id=appointment_id,

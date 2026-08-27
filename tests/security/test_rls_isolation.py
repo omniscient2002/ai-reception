@@ -64,6 +64,7 @@ async def test_rls_blocks_cross_tenant_insert(two_tenants):
                 service_id=b["service_id"],
                 slot=Range(start, start + timedelta(minutes=30), bounds="[)"),
                 start_at=start, end_at=start + timedelta(minutes=30),
+                appointment_day=start.date(),
                 confirmation_code="XX9999",
             ))
             await tx.session.flush()

@@ -1,14 +1,12 @@
 import uuid
 from collections.abc import Sequence
-from datetime import UTC
-from typing import Any
+from datetime import UTC, datetime
 
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from receptionist.infrastructure.db.models import (
     Agent,
-    Appointment,
     BusinessHour,
     Customer,
     Holiday,
@@ -65,32 +63,29 @@ class SqlScheduleRepository:
         res = await self.session.execute(stmt)
         return res.scalars().all()
 
-class SqlAppointmentRepository:
-    def __init__(self, session: AsyncSession):
-        self.session = session
-        
-    async def get_by_id(self, tenant_id: uuid.UUID, appointment_id: uuid.UUID) -> Appointment | None:
-        stmt = select(Appointment).where(Appointment.tenant_id == tenant_id, Appointment.id == appointment_id, Appointment.active == True)
-        res = await self.session.execute(stmt)
-        return res.scalars().first()
-        
-    async def get_by_phone_date(self, tenant_id: uuid.UUID, phone: str, apt_date: Any) -> Sequence[Appointment]:
-        from datetime import datetime, time
-        start = datetime.combine(apt_date, time.min, tzinfo=UTC)
-        end = datetime.combine(apt_date, time.max, tzinfo=UTC)
-        stmt = select(Appointment).join(Customer).where(
-            Appointment.tenant_id == tenant_id, Customer.phone_e164 == phone,
-            Appointment.active.is_(True), Appointment.start_at >= start, Appointment.start_at <= end,
-        )
-        result = await self.session.execute(stmt)
-        return result.scalars().all()
-
 class SqlOutboxRepository:
     def __init__(self, session: AsyncSession):
         self.session = session
         
-    async def fetch_pending(self, limit: int = 200) -> Sequence[OutboxEvent]:
-        # FOR UPDATE SKIP LOCKED
-        stmt = select(OutboxEvent).where(OutboxEvent.status == "PENDING").limit(limit).with_for_update(skip_locked=True)
+    async def fetch_pending(self, limit: int = 200, *, max_attempts: int = 5) -> Sequence[OutboxEvent]:
+        # Delivery candidates: undelivered PENDING rows, plus DISPATCHED rows whose
+        # retry window has elapsed and that have not exhausted attempts. FOR UPDATE
+        # SKIP LOCKED keeps concurrent dispatchers from double-claiming a row.
+        now = datetime.now(UTC)
+        stmt = (
+            select(OutboxEvent)
+            .where(
+                OutboxEvent.status.in_(["PENDING", "DISPATCHED"]),
+                OutboxEvent.attempts < max_attempts,
+                or_(
+                    OutboxEvent.status == "PENDING",
+                    OutboxEvent.next_retry_at.is_(None),
+                    OutboxEvent.next_retry_at <= now,
+                ),
+            )
+            .order_by(OutboxEvent.created_at)
+            .limit(limit)
+            .with_for_update(skip_locked=True)
+        )
         res = await self.session.execute(stmt)
         return res.scalars().all()

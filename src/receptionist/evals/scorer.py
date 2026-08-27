@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any
 
-from receptionist.conversation.agent import CONFIRM_RE
+from receptionist.conversation.agent import mentions_confirmation
 from receptionist.ports.canonical import LLMToolCall
 
 
@@ -72,7 +72,7 @@ def score_case(case: dict[str, Any], reply_text: str | None,
     must_include_ok = all(phrase.lower() in lower for phrase in expect.reply_must_include)
     must_not_include_ok = all(phrase.lower() not in lower for phrase in expect.reply_must_not_include)
 
-    fabricated = bool(CONFIRM_RE.search(reply)) and not any(
+    fabricated = mentions_confirmation(reply) and not any(
         tc.name == "book_appointment" for tc in tool_calls
     )
 

@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -83,6 +84,20 @@ class LLMTurnResult:
     reply_text: str | None
     tool_calls: list[LLMToolCall] = field(default_factory=list)
     usage: LLMUsage | None = None
+
+
+@dataclass(frozen=True)
+class LLMStreamEvent:
+    """One event from a streaming LLM turn (doc §19). Interim events carry a
+    content `delta`; the terminal event carries `tool_calls` and `finished=True`."""
+    delta: str = ""
+    tool_calls: list[LLMToolCall] = field(default_factory=list)
+    usage: LLMUsage | None = None
+    finished: bool = False
+
+
+# A stream of sentence/text chunks for streaming TTS.
+TextStream = AsyncIterator[str]
 
 
 # --- STT (doc §20) ---

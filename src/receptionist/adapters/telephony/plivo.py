@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
 from receptionist.ports.canonical import (
     CallLegRef,
     CallRoute,
@@ -32,23 +33,31 @@ class PlivoAdapter:
         self._token = auth_token
         self._base = f"https://api.plivo.com/v1/Account/{auth_id}"
         self._timeout = timeout_seconds
+        self._breaker = CircuitBreaker()
 
     def _auth(self) -> str:
         raw = f"{self._auth_id}:{self._token}".encode()
         return "Basic " + base64.b64encode(raw).decode("ascii")
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> httpx.Response:
+        client = get_shared_client()
+        if self._breaker.open:
+            raise ProviderUnavailableError("plivo circuit is open")
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.request(
-                    method, f"{self._base}{path}", headers={"Authorization": self._auth()}, **kwargs
-                )
+            response = await client.request(
+                method, f"{self._base}{path}", headers={"Authorization": self._auth()},
+                timeout=self._timeout, **kwargs,
+            )
         except httpx.TimeoutException as exc:
+            self._breaker.on_failure()
             raise ProviderTimeoutError("plivo timed out") from exc
         except httpx.RequestError as exc:
+            self._breaker.on_failure()
             raise ProviderUnavailableError(f"plivo network error: {exc}") from exc
         if response.status_code not in (200, 201, 202, 204):
+            self._breaker.on_failure()
             raise _map_error(response.status_code, response.text)
+        self._breaker.on_success()
         return response
 
     async def purchase_number(self, area: str) -> NumberRef:

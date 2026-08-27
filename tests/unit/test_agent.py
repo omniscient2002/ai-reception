@@ -43,7 +43,8 @@ def test_guard_replaces_booked_without_success():
 
 def test_guard_allows_confirm_with_success():
     reply = "Your appointment is confirmed! Code: SC-123"
-    assert guard_reply(reply, [ToolResultView("book_appointment", "success")]) == reply
+    view = ToolResultView("book_appointment", "success", data={"confirmation_code": "SC-123"})
+    assert guard_reply(reply, [view]) == reply
 
 
 def test_guard_leaves_non_confirm_untouched():
@@ -98,7 +99,7 @@ async def test_handle_turn_leaves_legit_confirmation():
     llm = StubLLM(_result(reply="Confirmed! Code SC-1"))
     turn = await handle_turn(
         ConversationAgent(llm), system_policy="p", caller_turn="hi",
-        tool_results=[ToolResultView("book_appointment", "success")],
+        tool_results=[ToolResultView("book_appointment", "success", data={"confirmation_code": "SC-1"})],
     )
     assert turn.guarded is False
     assert "confirmed" in (turn.reply_text or "").lower()

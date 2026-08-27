@@ -1,5 +1,5 @@
 import asyncio
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import structlog
 from arq import create_pool
@@ -24,6 +24,13 @@ OUTBOX_ROUTES: dict[str, list[str]] = {
 
 DEFAULT_ROUTES = ["send_notification"]
 
+MAX_DELIVERY_ATTEMPTS = 5
+
+
+def _retry_delay(attempts: int) -> timedelta:
+    """Exponential backoff capped at one hour."""
+    return timedelta(seconds=min(2 ** attempts * 30, 3600))
+
 
 async def dispatcher_loop() -> None:
     from receptionist.workers.main import WorkerSettings
@@ -33,8 +40,11 @@ async def dispatcher_loop() -> None:
         try:
             async with async_session_factory() as session:
                 repo = SqlOutboxRepository(session)
-                pending = await repo.fetch_pending(200)
-                for event in pending:
+                events = await repo.fetch_pending(200, max_attempts=MAX_DELIVERY_ATTEMPTS)
+                for event in events:
+                    now = datetime.now(UTC)
+                    event.attempts += 1
+                    event.dispatched_at = now
                     job_envelope = {
                         "tenant_id": event.tenant_id,
                         "payload": event.payload,
@@ -43,8 +53,16 @@ async def dispatcher_loop() -> None:
                     }
                     for job_name in OUTBOX_ROUTES.get(event.type, DEFAULT_ROUTES):
                         await redis_pool.enqueue_job(job_name, dict(job_envelope))
-                    event.status = "DISPATCHED"
-                    event.dispatched_at = datetime.now(UTC)
+                    if event.attempts < MAX_DELIVERY_ATTEMPTS:
+                        event.status = "DISPATCHED"
+                        event.next_retry_at = now + _retry_delay(event.attempts)
+                    else:
+                        event.status = "FAILED"
+                        event.next_retry_at = None
+                        logger.error(
+                            "outbox_failed", type=event.type,
+                            dedupe_key=event.dedupe_key, attempts=event.attempts,
+                        )
                 await session.commit()
         except Exception as e:
             logger.error("outbox_dispatcher_error", error=str(e))

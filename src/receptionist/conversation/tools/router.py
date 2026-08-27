@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from datetime import time as dtime
 from typing import Any
 
+import structlog
 from sqlalchemy import select, text
 
 from receptionist import telemetry
@@ -14,6 +15,8 @@ from receptionist.application.dto import ToolResult, ToolStatus
 from receptionist.conversation.tools.registry import TOOLS
 from receptionist.conversation.tools.schemas import ToolContext
 from receptionist.infrastructure.db.models import Business, Customer, Service, ToolExecution
+
+logger = structlog.get_logger(__name__)
 
 
 async def execute_tool(*, ctx: ToolContext, tool_name: str, raw_args: dict[str, Any],
@@ -59,7 +62,8 @@ async def execute_tool(*, ctx: ToolContext, tool_name: str, raw_args: dict[str, 
             result = ToolResult(status=ToolStatus.VALIDATION_ERROR, error_code="INVALID_ARGUMENT", data={"error": str(exc)})
             _record_tool_metrics(tool_name, result, started, span)
             return result
-        except Exception:
+        except Exception as exc:
+            logger.exception("tool_execution_failed", tool_name=tool_name, error_type=type(exc).__name__)
             result = ToolResult(status=ToolStatus.UNAVAILABLE, error_code="TOOL_UNAVAILABLE", caller_message_hint="Please try again or ask for a staff member.")
             _record_tool_metrics(tool_name, result, started, span)
             return result
@@ -142,10 +146,16 @@ async def handle_cancel_appointment(ctx: ToolContext, args: Any, uow_factory: An
         if not appointment and args.appointment_date and ctx.caller_phone_e164:
             day_start = datetime.combine(args.appointment_date, dtime.min, tzinfo=UTC)
             day_end = datetime.combine(args.appointment_date, dtime.max, tzinfo=UTC)
-            appointment = (await tx.session.execute(select(Appointment).join(Customer).where(
-                Appointment.tenant_id == ctx.tenant_id, Customer.phone_e164 == ctx.caller_phone_e164,
-                Appointment.active.is_(True), Appointment.start_at >= day_start, Appointment.start_at <= day_end,
-            ))).scalars().first()
+            stmt = (
+                select(Appointment)
+                .join(Customer, Customer.id == Appointment.customer_id)
+                .where(
+                    Appointment.tenant_id == ctx.tenant_id, Customer.phone_e164 == ctx.caller_phone_e164,
+                    Appointment.active.is_(True), Appointment.start_at >= day_start, Appointment.start_at <= day_end,
+                )
+                .order_by(Appointment.start_at)
+            )
+            appointment = (await tx.session.execute(stmt)).scalars().first()
         if not appointment:
             return ToolResult(status=ToolStatus.REJECTED, error_code="APPOINTMENT_NOT_FOUND")
         try:
@@ -165,11 +175,16 @@ async def handle_cancel_appointment(ctx: ToolContext, args: Any, uow_factory: An
 
 async def handle_reschedule_appointment(ctx: ToolContext, args: Any, uow_factory: Any, redis: Any, settings: Any) -> ToolResult:
     from datetime import timedelta
+    from zoneinfo import ZoneInfo
 
     from sqlalchemy.dialects.postgresql.ranges import Range
     from sqlalchemy.exc import IntegrityError
 
-    from receptionist.infrastructure.db.models import Appointment, AppointmentEvent, OutboxEvent
+    from receptionist.domain.booking import assert_bookable
+    from receptionist.domain.errors import DomainError
+    from receptionist.domain.intervals import Interval, to_utc
+    from receptionist.domain.scheduling import BookingPolicy
+    from receptionist.infrastructure.db.models import Appointment, AppointmentEvent, BusinessHour, Holiday, OutboxEvent, Tenant
     async with uow_factory() as tx:
         appointment = (await tx.session.execute(select(Appointment).where(
             Appointment.tenant_id == ctx.tenant_id, Appointment.id == args.appointment_id,
@@ -186,6 +201,37 @@ async def handle_reschedule_appointment(ctx: ToolContext, args: Any, uow_factory
             return ToolResult(status=ToolStatus.REJECTED, error_code="SERVICE_NOT_FOUND")
         new_start = args.new_start_at.astimezone(UTC)
         new_end = new_start + timedelta(minutes=service.duration_min)
+
+        # Re-apply domain validity rules to the new time (min-notice, max-advance,
+        # holiday, inside-working-hours). Booking pre-generates valid slots, but a
+        # reschedule targets a held time that may violate policy; re-check here (§6.7).
+        try:
+            tenant = await tx.session.get(Tenant, ctx.tenant_id)
+            tz = ZoneInfo(tenant.timezone if tenant else settings.ist_tz)
+            local_day = new_start.astimezone(tz).date()
+            hours = (await tx.session.execute(select(BusinessHour).where(
+                BusinessHour.tenant_id == ctx.tenant_id,
+                (BusinessHour.doctor_id == appointment.doctor_id) | (BusinessHour.doctor_id.is_(None)),
+                BusinessHour.weekday == local_day.weekday(),
+                BusinessHour.kind == "work",
+            ))).scalars().all()
+            holidays = (await tx.session.execute(select(Holiday).where(
+                Holiday.tenant_id == ctx.tenant_id, Holiday.date == local_day,
+                (Holiday.doctor_id == appointment.doctor_id) | (Holiday.doctor_id.is_(None)),
+            ))).scalars().all()
+            windows = [Interval(to_utc(local_day, h.start_time, tz), to_utc(local_day, h.end_time, tz)) for h in hours]
+            blocks = [Interval(to_utc(local_day, dtime.min, tz), to_utc(local_day + timedelta(days=1), dtime.min, tz)) for _ in holidays]
+            assert_bookable(
+                policy=BookingPolicy(
+                    min_notice=timedelta(minutes=settings.booking_min_notice_minutes),
+                    max_advance=timedelta(days=settings.booking_max_advance_days),
+                    granularity=timedelta(minutes=settings.slot_granularity_minutes),
+                ),
+                now=ctx.now_utc, start=new_start, duration=timedelta(minutes=service.duration_min),
+                work_windows=windows, blocks=blocks,
+            )
+        except DomainError as exc:
+            return ToolResult(status=ToolStatus.REJECTED, error_code=exc.code, caller_message_hint=str(exc))
         await tx.session.execute(
             text("SELECT pg_advisory_xact_lock(hashtext(:k))"),
             {"k": f"booking:{ctx.tenant_id}:{appointment.doctor_id}:{new_start.isoformat()}"},
@@ -206,6 +252,8 @@ async def handle_reschedule_appointment(ctx: ToolContext, args: Any, uow_factory
         if trace_id:
             reschedule_payload["trace_id"] = trace_id
         tx.session.add(OutboxEvent(tenant_id=ctx.tenant_id, type="AppointmentRescheduled@v1", dedupe_key=f"appointment:{appointment.id}:rescheduled:{new_start.isoformat()}", payload=reschedule_payload))
+        # Release the consumed slot hold (book() does the same on success).
+        await redis.delete(key)
         return ToolResult(status=ToolStatus.SUCCESS, data={"appointment_id": str(appointment.id), "start_at": new_start.isoformat()})
 
 

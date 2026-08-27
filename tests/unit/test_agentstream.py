@@ -6,6 +6,7 @@ import pytest
 
 from receptionist.adapters.voice.exotel.agentstream import AgentStreamSession
 from receptionist.adapters.voice.livekit._audio import pcm_to_wav, resample_pcm16
+from receptionist.api.routes.agentstream import _agentstream_authorized
 from receptionist.conversation.agent import ConversationAgent
 from receptionist.ports.canonical import (
     LLMTurnRequest,
@@ -80,6 +81,14 @@ def test_vad_ignores_silence_before_any_voice():
     session = _make_session()
     for _ in range(50):
         assert session.on_media(_silence_chunk()) is False
+
+
+def test_agentstream_auth_fails_closed():
+    assert _agentstream_authorized(None, None) is False
+    assert _agentstream_authorized("tok", None) is False
+    assert _agentstream_authorized(None, "tok") is False
+    assert _agentstream_authorized("wrong", "right") is False
+    assert _agentstream_authorized("right", "right") is True
 
 
 @pytest.mark.asyncio

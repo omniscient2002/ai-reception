@@ -3,6 +3,7 @@ import base64
 
 import httpx
 
+from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
 from receptionist.ports.canonical import (
     InvalidResponseError,
     ProviderTimeoutError,
@@ -33,6 +34,7 @@ class SarvamTTSAdapter:
         self._model = model
         self._voice = voice
         self._timeout = timeout_seconds
+        self._breaker = CircuitBreaker()
 
     async def synthesize(self, text: str, voice: VoiceSpec) -> SynthesizedAudio:
         body = {
@@ -41,19 +43,26 @@ class SarvamTTSAdapter:
             "speaker": self._voice,
             "model": self._model,
         }
+        client = get_shared_client()
+        if self._breaker.open:
+            raise ProviderUnavailableError("sarvam tts circuit is open")
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(
-                    _BASE, json=body,
-                    headers={"api-subscription-key": self._api_key},
-                )
+            response = await client.post(
+                _BASE, json=body,
+                headers={"api-subscription-key": self._api_key},
+                timeout=self._timeout,
+            )
         except httpx.TimeoutException as exc:
+            self._breaker.on_failure()
             raise ProviderTimeoutError("sarvam tts timed out") from exc
         except httpx.RequestError as exc:
+            self._breaker.on_failure()
             raise ProviderUnavailableError(f"sarvam tts network error: {exc}") from exc
 
         if response.status_code != 200:
+            self._breaker.on_failure()
             raise _map_error(response.status_code, response.text)
+        self._breaker.on_success()
 
         data = response.json()
         audios = data.get("audios") or []

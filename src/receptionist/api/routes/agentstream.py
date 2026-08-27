@@ -5,11 +5,12 @@ This reuses the existing ngrok tunnel, so no extra port/endpoint is needed.
 """
 import asyncio
 import base64
+import hmac
 import json
 import re
 import uuid
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -69,6 +70,25 @@ def _to_e164(raw: str | None) -> str | None:
     return "+" + digits
 
 
+def _agentstream_authorized(supplied: str | None, expected: str | None) -> bool:
+    """Fail closed: a missing configured token, or a missing/mismatched query
+    token, is always unauthorized. Constant-time comparison."""
+    if expected is None or supplied is None:
+        return False
+    return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+
+async def _resolve_phone(owner: Any, dest_e164: str | None) -> PhoneNumber | None:
+    """Resolve the destination phone number by its E.164 only — never fall back
+    to an arbitrary active number (tenant isolation)."""
+    if not dest_e164:
+        return None
+    row = (await owner.execute(select(PhoneNumber).where(
+        PhoneNumber.number_e164 == dest_e164, PhoneNumber.status == "active",
+    ))).scalars().first()
+    return cast(PhoneNumber | None, row)
+
+
 async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Settings,
                                     start: dict[str, Any]) -> tuple[Any, Any] | None:
     """Resolve tenant from the Exotel destination number (server-derived, never
@@ -79,15 +99,7 @@ async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Setti
 
     resolved_business_id: uuid.UUID | None = None
     async with session_factory()() as owner:
-        phone = None
-        if dest:
-            phone = (await owner.execute(select(PhoneNumber).where(
-                PhoneNumber.number_e164 == dest, PhoneNumber.status == "active",
-            ))).scalars().first()
-        if phone is None:
-            phone = (await owner.execute(select(PhoneNumber).where(
-                PhoneNumber.status == "active",
-            ))).scalars().first()
+        phone = await _resolve_phone(owner, dest)
         if phone is None:
             logger.warning("agentstream_no_number", dest=dest)
             return None
@@ -136,8 +148,13 @@ async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Setti
 
 @router.websocket("/agentstream")
 async def agentstream_ws(ws: WebSocket) -> None:
-    await ws.accept()
     settings = get_settings()
+    token = settings.agentstream_token.get_secret_value() if settings.agentstream_token else None
+    if not _agentstream_authorized(ws.query_params.get("token"), token):
+        logger.warning("agentstream_auth_failed", peer=str(ws.client.host) if ws.client else None)
+        await ws.close(code=1008, reason="unauthorized")
+        return
+    await ws.accept()
     agent = build_agent(settings)
     if agent is None or not settings.sarvam_api_key:
         await ws.close(code=1011, reason="agent not configured")

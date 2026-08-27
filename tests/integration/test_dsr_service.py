@@ -33,6 +33,7 @@ async def _seed_customer_with_data(session, tenant_id: uuid.UUID, doctor_id, ser
         doctor_id=doctor_id, service_id=service_id,
         slot=Range(start, start + timedelta(minutes=30), bounds="[)"),
         start_at=start, end_at=start + timedelta(minutes=30),
+        appointment_day=start.date(),
         confirmation_code="SC-ERASE1", notes="wants evening slot",
     ))
     session.add(Message(tenant_id=tenant_id, customer_id=customer.id, channel="whatsapp",

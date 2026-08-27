@@ -3,8 +3,12 @@ import zoneinfo
 from datetime import datetime, timedelta
 from typing import Any
 
+import structlog
+
 from receptionist.conversation.tools.registry import TOOLS
 from receptionist.domain.languages import get_language, to_provider_language_tag
+
+logger = structlog.get_logger(__name__)
 
 
 def sanitize_tenant_string(text: str) -> str:
@@ -14,7 +18,7 @@ def sanitize_tenant_string(text: str) -> str:
     pattern = re.compile(r'(?i)(ignore (all |previous )?instructions|system:|you are now|<\/?system)')
     sanitized = pattern.sub('', text)
     if sanitized != text:
-        print(f"sanitized_prompt_content: {text}")
+        logger.warning("sanitized_prompt_content", stripped_chars=len(text) - len(sanitized))
     return sanitized
 
 def build_system_policy(tenant: Any, business: Any, agent: Any, services: Any, doctors: Any, hours: Any, holidays: Any, now_utc: datetime, language: str = "en-IN") -> str:

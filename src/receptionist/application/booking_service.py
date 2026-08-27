@@ -16,6 +16,7 @@ from receptionist.infrastructure.db.models import (
     AppointmentEvent,
     OutboxEvent,
     Service,
+    Tenant,
 )
 from receptionist.infrastructure.db.repositories import SqlCustomerRepository
 from receptionist.logging import get_logger
@@ -83,6 +84,8 @@ async def _book(*, ctx: TenantContext, args: BookAppointmentArgs, call_id: uuid.
 
     async with uow_factory() as tx:
         await tx.set_tenant(ctx.tenant_id)
+        tenant = await tx.session.get(Tenant, ctx.tenant_id)
+        tz = ZoneInfo(tenant.timezone if tenant else settings.ist_tz)
         # Serialize concurrent bookings for the same doctor+slot. Without this,
         # parallel inserts of overlapping ranges deadlock on the exclusion
         # constraint (each waits on the other's uncommitted row). With it,
@@ -105,6 +108,7 @@ async def _book(*, ctx: TenantContext, args: BookAppointmentArgs, call_id: uuid.
             tenant_id=ctx.tenant_id, business_id=ctx.business_id,
             customer_id=customer.id, doctor_id=args.doctor_id, service_id=args.service_id,
             slot=Range(start_at, slot_end, bounds="[)"), start_at=start_at, end_at=end_at,
+            appointment_day=start_at.astimezone(tz).date(),
             confirmation_code=make_confirmation_code(), booked_via_call_id=call_id,
             notes=args.notes,
         )
@@ -121,7 +125,7 @@ async def _book(*, ctx: TenantContext, args: BookAppointmentArgs, call_id: uuid.
                     error_message="This caller already has an appointment with that doctor on the same day. Tell them, and offer the next available day or to reschedule the existing appointment.",
                 )
             if "no_double_booking" in message or "exclusion" in message:
-                local_day = start_at.astimezone(ZoneInfo(settings.ist_tz)).date()
+                local_day = start_at.astimezone(tz).date()
                 try:
                     alternatives = await search_slots(
                         tenant_id=ctx.tenant_id, doctor_id=args.doctor_id,

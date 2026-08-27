@@ -2,7 +2,7 @@ import uuid
 from datetime import date, datetime, time
 from typing import Any
 
-from sqlalchemy import DateTime, Index, MetaData, Text, text
+from sqlalchemy import Date, DateTime, Index, MetaData, Text, text
 from sqlalchemy.dialects.postgresql import ARRAY, INET, JSONB, TSTZRANGE, UUID, ExcludeConstraint
 from sqlalchemy.dialects.postgresql.ranges import Range
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -117,6 +117,7 @@ class Appointment(Base):
     slot: Mapped[Range[datetime]] = mapped_column(TSTZRANGE)
     start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    appointment_day: Mapped[date] = mapped_column(Date)
     status: Mapped[str] = mapped_column(server_default="CONFIRMED")
     active: Mapped[bool | None] = mapped_column(server_default=text("status = 'CONFIRMED'"))
     superseded_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))

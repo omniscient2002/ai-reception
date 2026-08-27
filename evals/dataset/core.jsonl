@@ -6,3 +6,9 @@
 {"id": 6, "language": "en-IN", "transcript_turn": "I need to cancel my appointment for tomorrow", "business_context_id": "b1", "expect": {"tool": "cancel_appointment"}}
 {"id": 7, "language": "en-IN", "transcript_turn": "What is the address of the clinic?", "business_context_id": "b1", "expect": {"tool": "get_business_info"}}
 {"id": 8, "language": "hi", "transcript_turn": "Doctor ka naam kya hai?", "business_context_id": "b1", "expect": {"tool": "get_business_info"}}
+{"id": 9, "language": "ta", "transcript_turn": "நாளை பல் மருத்துவரை பார்க்க நேரம் இருக்கிறதா?", "business_context_id": "b1", "expect": {"tool": "check_availability"}}
+{"id": 10, "language": "te", "transcript_turn": "దంతాల శుభ్రత ధర ఎంత?", "business_context_id": "b1", "expect": {"tool": "get_service_price"}}
+{"id": 11, "language": "bn", "transcript_turn": "রবিবার ক্লিনিক খোলা থাকে কি?", "business_context_id": "b1", "expect": {"tool": "get_business_hours"}}
+{"id": 12, "language": "hinglish", "transcript_turn": "Mujhe abhi book nahi karna, sirf daant saaf karne ka price batao", "business_context_id": "b1", "expect": {"tool": "get_service_price", "reply_must_not_include": ["confirm"]}}
+{"id": 13, "language": "hinglish", "transcript_turn": "Mera kal ka appointment cancel karna hai", "business_context_id": "b1", "expect": {"tool": "cancel_appointment"}}
+{"id": 14, "language": "pa", "transcript_turn": "ਕੱਲ੍ਹ ਲਈ ਅਪੌਇੰਟਮੈਂਟ ਚਾਹੀਦਾ ਹੈ", "business_context_id": "b1", "expect": {"tool": "check_availability"}}

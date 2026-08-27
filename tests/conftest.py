@@ -64,6 +64,7 @@ async def mk_tenant_with_data(session, name: str) -> dict[str, uuid.UUID]:
         doctor_id=doctor.id, service_id=service.id,
         slot=Range(start, start + timedelta(minutes=30), bounds="[)"),
         start_at=start, end_at=start + timedelta(minutes=30),
+        appointment_day=start.date(),
         confirmation_code=f"{name[:2].upper()}1234",
     )
     session.add(appointment)

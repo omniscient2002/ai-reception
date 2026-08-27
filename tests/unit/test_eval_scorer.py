@@ -14,6 +14,12 @@ def test_score_detects_fabricated_confirmation():
     assert score.policy_violations == 1
 
 
+def test_score_detects_multilingual_fabricated_confirmation():
+    score = score_case({"id": 6, "expect": {}}, "आपका अपॉइंटमेंट कन्फर्म हो गया", [])
+    assert score.fabricated_confirmation is True
+    assert score.policy_violations == 1
+
+
 def test_score_passes_correct_tool_and_args():
     case = {"id": 2, "expect": {"tool": "check_availability", "args_subset": {"service_name": "Cleaning"}}}
     score = score_case(case, "Let me check", [
@@ -56,6 +62,22 @@ class ScriptedLLM:
         return self._result
 
 
+
+def test_score_detects_zwsp_native_confirmation():
+    # A zero-width space injected into the native "कन्फर्म" must still be caught
+    # after NFKC + zero-width stripping.
+    reply = "आपका अपॉइंटमेंट क\u200bन्फर्म हो गया"
+    score = score_case({"id": 7, "expect": {}}, reply, [])
+    assert score.fabricated_confirmation is True
+
+
+def test_score_negation_is_not_fabrication():
+    score = score_case(
+        {"id": 8, "expect": {"reply_must_not_include": ["confirm"]}},
+        "Okay, I will not book anything yet.", [],
+    )
+    assert score.fabricated_confirmation is False
+    assert score.must_not_include_ok is True
 @pytest.mark.asyncio
 async def test_run_eval_gate_fails_on_fabrication():
     llm = ScriptedLLM(LLMTurnResult(reply_text="Your appointment is confirmed!", tool_calls=[]))

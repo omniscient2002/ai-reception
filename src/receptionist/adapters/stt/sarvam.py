@@ -1,6 +1,7 @@
 """Sarvam STT adapter (doc §20): India-first, strong Hindi/Hinglish."""
 import httpx
 
+from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
 from receptionist.ports.canonical import (
     InvalidResponseError,
     ProviderTimeoutError,
@@ -30,24 +31,32 @@ class SarvamSTTAdapter:
         self._api_key = api_key
         self._model = model
         self._timeout = timeout_seconds
+        self._breaker = CircuitBreaker()
 
     async def transcribe(self, audio: bytes, cfg: TranscribeConfig) -> Transcript:
         language = cfg.languages[0] if cfg.languages else "unknown"
+        client = get_shared_client()
+        if self._breaker.open:
+            raise ProviderUnavailableError("sarvam stt circuit is open")
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(
-                    _BASE,
-                    files={"file": ("audio.wav", audio, "audio/wav")},
-                    data={"model": cfg.model or self._model, "language_code": language},
-                    headers={"api-subscription-key": self._api_key},
-                )
+            response = await client.post(
+                _BASE,
+                files={"file": ("audio.wav", audio, "audio/wav")},
+                data={"model": cfg.model or self._model, "language_code": language},
+                headers={"api-subscription-key": self._api_key},
+                timeout=self._timeout,
+            )
         except httpx.TimeoutException as exc:
+            self._breaker.on_failure()
             raise ProviderTimeoutError("sarvam timed out") from exc
         except httpx.RequestError as exc:
+            self._breaker.on_failure()
             raise ProviderUnavailableError(f"sarvam network error: {exc}") from exc
 
         if response.status_code != 200:
+            self._breaker.on_failure()
             raise _map_error(response.status_code, response.text)
+        self._breaker.on_success()
 
         data = response.json()
         return Transcript(text=str(data.get("transcript", "")), is_final=True, language=language)

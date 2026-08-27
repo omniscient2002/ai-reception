@@ -18,11 +18,11 @@ strict = true
 mypy_path = "src"
 
 [[tool.mypy.overrides]]
-module = ["arq.*", "testcontainers.*", "freezegun.*", "phonenumbers.*", "livekit.*", "livekit.plugins.*"]
+module = ["arq.*", "testcontainers.*", "freezegun.*", "phonenumbers.*"]
 ignore_missing_imports = true
 
 [[tool.mypy.overrides]]
-module = ["receptionist.adapters.voice.livekit.*", "receptionist.adapters.voice.exotel.*"]
+module = ["receptionist.adapters.voice.exotel.*"]
 disable_error_code = ["override", "attr-defined", "assignment", "arg-type", "misc", "call-overload", "union-attr", "type-arg", "no-any-return", "unused-ignore", "valid-type", "no-any-unimported"]
 
 [tool.pytest.ini_options]
@@ -37,4 +37,45 @@ markers = [
     "api",
     "concurrency",
     "slow"
+]
+
+# --- Spine boundary contracts (enforced by `import-linter`, installed separately) ---
+[tool.importlinter]
+root_package = "spine"
+
+[[tool.importlinter.contracts]]
+name = "domain imports nothing internal"
+type = "forbidden"
+source_modules = ["spine.domain"]
+forbidden_modules = [
+    "spine.infra",
+    "spine.runtime",
+    "spine.capabilities",
+    "spine.ports",
+    "sqlalchemy",
+    "fastapi",
+    "redis",
+]
+
+[[tool.importlinter.contracts]]
+name = "decision is pure (no I/O)"
+type = "forbidden"
+source_modules = ["spine.runtime.decision"]
+forbidden_modules = [
+    "spine.infra",
+    "spine.runtime.execution",
+    "sqlalchemy",
+    "redis",
+    "httpx",
+]
+
+[[tool.importlinter.contracts]]
+name = "ports declare interfaces only"
+type = "forbidden"
+source_modules = ["spine.ports"]
+forbidden_modules = [
+    "spine.infra",
+    "spine.runtime",
+    "spine.capabilities",
+    "sqlalchemy",
 ]

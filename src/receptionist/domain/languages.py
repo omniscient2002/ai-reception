@@ -20,32 +20,52 @@ class Language:
     sarvam_tts_code: str  # Sarvam target_language_code
     sarvam_voice: str     # Sarvam Bulbul voice name (verify per-language against Sarvam)
     keywords: tuple[str, ...] = ()  # romanized detection hints
+    confirm_terms: tuple[str, ...] = ()  # native-script confirmation words (hallucination gate)
 
 
+# `confirm_terms` feed the server-side hallucination gate: a generated reply that
+# contains any of these native-script confirmation words without a committed
+# book_appointment is replaced with a safe fallback. Terms are loanword
+# transliterations of confirm/booking/reserve. Dual-use "certainty" words (pakka,
+# nakki, khayam, uruthi, ...) were deliberately EXCLUDED to avoid over-censoring
+# legitimate replies (e.g. Bengali "paka" = "permanent teeth"). This is a
+# best-effort supplement — the deterministic `must_not_claim_confirmed` tag and the
+# policy rule remain the primary defense.
 SUPPORTED_LANGUAGES: tuple[Language, ...] = (
     Language("en-IN", "English", "en", "en-IN", "meera", ()),
     Language("hi-IN", "Hindi", "hi", "hi-IN", "meera",
-             ("kya", "hai", "nahi", "chahiye", "kaise", "mujhe", "aap", "main", "kal", "theek")),
+             ("kya", "hai", "nahi", "chahiye", "kaise", "mujhe", "aap", "main", "kal", "theek"),
+             confirm_terms=("कन्फर्म", "कन्फर्म्ड", "बुकिंग")),
     Language("mr-IN", "Marathi", "mr", "mr-IN", "meera",
-             ("ahe", "nahi", "kasa", "mala", "tar", "aahe")),
+             ("ahe", "nahi", "kasa", "mala", "tar", "aahe"),
+             confirm_terms=("कन्फर्म", "कन्फर्म्ड", "बुकिंग")),
     Language("bn-IN", "Bengali", "bn", "bn-IN", "meera",
-             ("ki", "kemon", "ami", "na", "achhe")),
+             ("ki", "kemon", "ami", "na", "achhe"),
+             confirm_terms=("কনফার্ম", "কনফার্মড", "বুকিং")),
     Language("ta-IN", "Tamil", "ta", "ta-IN", "meera",
-             ("enna", "epdi", "venum", "illai", "vanakkam", "naan", "ungal", "romba")),
+             ("enna", "epdi", "venum", "illai", "vanakkam", "naan", "ungal", "romba"),
+             confirm_terms=("கன்பர்ம்", "புக்கிங்", "முன்பதிவு")),
     Language("te-IN", "Telugu", "te", "te-IN", "meera",
-             ("emi", "ledu", "kavali", "nenu", "naaku")),
+             ("emi", "ledu", "kavali", "nenu", "naaku"),
+             confirm_terms=("కన్ఫర్మ్", "బుకింగ్")),
     Language("kn-IN", "Kannada", "kn", "kn-IN", "meera",
-             ("illa", "beku", "nanu", "nimma", "hege")),
+             ("illa", "beku", "nanu", "nimma", "hege"),
+             confirm_terms=("ಕನ್ಫರ್ಮ್", "ಬುಕಿಂಗ್", "ಮೀಸಲಾತಿ")),
     Language("ml-IN", "Malayalam", "ml", "ml-IN", "meera",
-             ("illa", "venam", "njan", "ningal", "engane")),
+             ("illa", "venam", "njan", "ningal", "engane"),
+             confirm_terms=("കൺഫേം", "ബുക്കിംഗ്")),
     Language("gu-IN", "Gujarati", "gu", "gu-IN", "meera",
-             ("che", "nathi", "karo", "maru", "su")),
+             ("che", "nathi", "karo", "maru", "su"),
+             confirm_terms=("કન્ફર્મ", "બુકિંગ")),
     Language("pa-IN", "Punjabi", "pa", "pa-IN", "meera",
-             ("hain", "nahi", "ki", "main", "tusi")),
+             ("hain", "nahi", "ki", "main", "tusi"),
+             confirm_terms=("ਕਨਫਰਮ", "ਬੁਕਿੰਗ")),
     Language("or-IN", "Odia", "or", "or-IN", "meera",
-             ("nahi", "mu", "tuma", "kan")),
+             ("nahi", "mu", "tuma", "kan"),
+             confirm_terms=("କନଫର୍ମ", "ବୁକିଂ")),
     Language("ur-IN", "Urdu", "ur", "ur-IN", "meera",
-             ("kya", "hai", "nahi", "main", "aap")),
+             ("kya", "hai", "nahi", "main", "aap"),
+             confirm_terms=("کنفرم", "بکنگ")),
 )
 
 # Unicode script block -> default language code. Devanagari is shared by Hindi

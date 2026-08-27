@@ -41,28 +41,5 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
-  livekit:
-    image: livekit/livekit-server
-    command: --dev --bind 0.0.0.0
-    ports:
-      - "7880:7880"
-      - "7881:7881"
-      - "7882:7882/udp"
-    depends_on:
-      redis: { condition: service_healthy }
-  voice-agent:
-    build: { context: ., dockerfile: deploy/local/api.Dockerfile }
-    env_file: .env
-    environment:
-      LIVEKIT_URL: ws://livekit:7880
-      LIVEKIT_API_KEY: devkey
-      LIVEKIT_API_SECRET: secret
-      DATABASE_URL: postgresql+asyncpg://app:app@postgres:5432/receptionist
-      REDIS_URL: redis://redis:6379/0
-    command: python -m receptionist.adapters.voice.livekit.worker start
-    depends_on:
-      livekit: { condition: service_started }
-      postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
 volumes:
   pgdata:

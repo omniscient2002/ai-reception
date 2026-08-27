@@ -1,6 +1,7 @@
 """Deepgram STT adapter (doc §20). One-shot listen over the REST API."""
 import httpx
 
+from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
 from receptionist.ports.canonical import (
     InvalidResponseError,
     ProviderTimeoutError,
@@ -30,25 +31,33 @@ class DeepgramAdapter:
         self._api_key = api_key
         self._model = model
         self._timeout = timeout_seconds
+        self._breaker = CircuitBreaker()
 
     async def transcribe(self, audio: bytes, cfg: TranscribeConfig) -> Transcript:
         params = {"model": cfg.model or self._model}
         if cfg.languages:
             params["language"] = cfg.languages[0]
         url = f"{_BASE}/listen"
+        client = get_shared_client()
+        if self._breaker.open:
+            raise ProviderUnavailableError("deepgram circuit is open")
         try:
-            async with httpx.AsyncClient(timeout=self._timeout) as client:
-                response = await client.post(
-                    url, content=audio, params=params,
-                    headers={"Authorization": f"Token {self._api_key}", "Content-Type": "audio/*"},
-                )
+            response = await client.post(
+                url, content=audio, params=params,
+                headers={"Authorization": f"Token {self._api_key}", "Content-Type": "audio/*"},
+                timeout=self._timeout,
+            )
         except httpx.TimeoutException as exc:
+            self._breaker.on_failure()
             raise ProviderTimeoutError("deepgram timed out") from exc
         except httpx.RequestError as exc:
+            self._breaker.on_failure()
             raise ProviderUnavailableError(f"deepgram network error: {exc}") from exc
 
         if response.status_code != 200:
+            self._breaker.on_failure()
             raise _map_error(response.status_code, response.text)
+        self._breaker.on_success()
 
         data = response.json()
         channels = (data.get("results") or {}).get("channels") or []

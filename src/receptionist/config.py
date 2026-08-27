@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     exotel_region: str = "singapore"
     plivo_auth_id: str | None = None
     plivo_auth_token: SecretStr | None = None
+    # Shared secret for the Exotel AgentStream WebSocket: Exotel opens
+    # wss://<host>/agentstream?token=<value>. Unset -> the endpoint fails closed.
+    agentstream_token: SecretStr | None = None
 
     # --- Storage / email (doc §22/§23) ---
     storage_provider: Literal["s3"] | None = None
@@ -94,10 +97,7 @@ class Settings(BaseSettings):
     email_provider: Literal["ses"] | None = None
     ses_from_email: str | None = None
 
-    # --- Owned realtime voice (LiveKit, doc §5-6) ---
-    livekit_url: str = "ws://localhost:7880"
-    livekit_api_key: str | None = None
-    livekit_api_secret: str | None = None
+    # --- AgentStream voice language (livekit cluster removed; doc §5-6) ---
     livekit_language: str = "en-IN"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")

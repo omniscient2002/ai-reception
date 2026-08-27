@@ -61,39 +61,67 @@ async def search_slots(
                     "start_local": appointment.start_at.astimezone(tz).strftime("%I:%M %p").lstrip("0"),
                 })
     async def slots_for_day(search_day: date) -> list[SlotOffer]:
+        day_start = datetime.combine(search_day, time.min, tzinfo=tz).astimezone(ZoneInfo("UTC"))
+        day_end = datetime.combine(search_day + timedelta(days=1), time.min, tzinfo=tz).astimezone(ZoneInfo("UTC"))
+
+        # Batch the per-doctor lookups into one query each (removes the N+1 in the
+        # original loop: 3 queries per doctor per day, plus one per appointment).
+        hours_rows = (await session.execute(select(BusinessHour).where(
+            BusinessHour.tenant_id == tenant_id,
+            BusinessHour.weekday == search_day.weekday(),
+            BusinessHour.kind == "work",
+        ))).scalars().all()
+        holiday_rows = (await session.execute(select(Holiday).where(
+            Holiday.tenant_id == tenant_id, Holiday.date == search_day,
+        ))).scalars().all()
+        appt_rows = (await session.execute(select(Appointment).where(
+            Appointment.tenant_id == tenant_id, Appointment.active.is_(True),
+            Appointment.start_at < day_end, Appointment.end_at > day_start,
+        ))).scalars().all()
+
+        global_hours = [h for h in hours_rows if h.doctor_id is None]
+        global_holiday = any(h.doctor_id is None for h in holiday_rows)
+        hours_by_doc: dict[uuid.UUID, list[BusinessHour]] = {}
+        for h in hours_rows:
+            if h.doctor_id is not None:
+                hours_by_doc.setdefault(h.doctor_id, []).append(h)
+        holiday_docs = {h.doctor_id for h in holiday_rows if h.doctor_id is not None}
+        appts_by_doc: dict[uuid.UUID, list[Appointment]] = {}
+        for a in appt_rows:
+            appts_by_doc.setdefault(a.doctor_id, []).append(a)
+
+        service_ids = {a.service_id for a in appt_rows}
+        services_by_id: dict[uuid.UUID, Service] = {}
+        if service_ids:
+            srows = (await session.execute(select(Service).where(Service.id.in_(service_ids)))).scalars().all()
+            services_by_id = {s.id: s for s in srows}
+
+        policy = BookingPolicy(
+            min_notice=timedelta(minutes=settings.booking_min_notice_minutes),
+            max_advance=timedelta(days=settings.booking_max_advance_days),
+            granularity=timedelta(minutes=settings.slot_granularity_minutes),
+        )
+
         day_offers: list[SlotOffer] = []
         for doctor in doctors:
             if doctor.id in blocked_doctors:
                 continue
-            hours = (await session.execute(select(BusinessHour).where(
-                BusinessHour.tenant_id == tenant_id,
-                (BusinessHour.doctor_id == doctor.id) | (BusinessHour.doctor_id.is_(None)),
-                BusinessHour.weekday == search_day.weekday(),
-                BusinessHour.kind == "work",
-            ))).scalars().all()
-            holidays = (await session.execute(select(Holiday).where(
-                Holiday.tenant_id == tenant_id, Holiday.date == search_day,
-                (Holiday.doctor_id == doctor.id) | (Holiday.doctor_id.is_(None)),
-            ))).scalars().all()
-            if holidays:
+            hours = hours_by_doc.get(doctor.id, []) + global_hours
+            if not hours:
+                continue
+            if global_holiday or doctor.id in holiday_docs:
                 continue
             windows = [Interval(to_utc(search_day, h.start_time, tz), to_utc(search_day, h.end_time, tz)) for h in hours]
-            existing_rows = (await session.execute(select(Appointment).where(
-                Appointment.tenant_id == tenant_id, Appointment.doctor_id == doctor.id,
-                Appointment.active.is_(True), Appointment.start_at < max((w.end for w in windows), default=now_utc),
-                Appointment.end_at > min((w.start for w in windows), default=now_utc),
-            ))).scalars().all()
+            max_end = max(w.end for w in windows)
+            min_start = min(w.start for w in windows)
             existing: list[Interval] = []
-            for appointment in existing_rows:
-                booked_service = await session.get(Service, appointment.service_id)
+            for appointment in appts_by_doc.get(doctor.id, []):
+                if appointment.start_at >= max_end or appointment.end_at <= min_start:
+                    continue
+                booked_service = services_by_id.get(appointment.service_id)
                 before = timedelta(minutes=booked_service.buffer_before_min) if booked_service else timedelta()
                 after = timedelta(minutes=booked_service.buffer_after_min) if booked_service else timedelta()
                 existing.append(Interval(appointment.start_at - before, appointment.end_at + after))
-            policy = BookingPolicy(
-                min_notice=timedelta(minutes=settings.booking_min_notice_minutes),
-                max_advance=timedelta(days=settings.booking_max_advance_days),
-                granularity=timedelta(minutes=settings.slot_granularity_minutes),
-            )
             slots = compute_slots(
                 work_windows=windows, blocks=[], existing=existing,
                 duration=timedelta(minutes=service.duration_min),

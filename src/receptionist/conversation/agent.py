@@ -4,11 +4,14 @@ gate — the agent text can never claim a confirmation the tool didn't actually
 commit. This is the "we own the conversation" layer that de-Vapis the brain."""
 import json
 import re
+import unicodedata
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from receptionist.conversation.tools.registry import TOOLS
+from receptionist.application.dto import ToolResult, ToolStatus
+from receptionist.conversation.tools.registry import TOOLS, per_call_limit
+from receptionist.domain.languages import SUPPORTED_LANGUAGES
 from receptionist.ports.canonical import LLMToolCall, LLMTurnRequest, LLMUsage
 from receptionist.ports.llm import LLMProvider
 
@@ -16,9 +19,48 @@ ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[Any]]
 
 MAX_TOOL_ROUNDS = 5
 
-CONFIRM_RE = re.compile(
-    r"\b(confirm(ed)?|book(ed)?|reserv(ed)?|all set|all booked)\b", re.IGNORECASE
+ROMANIZED_CONFIRM_RE = re.compile(
+    r"\b(confirm(ed|s|ing|ation)?|book(ed)?|reserv(ed)?|all set|all booked)\b",
+    re.IGNORECASE,
 )
+
+# A direct negation of a confirmation term ("not book", "won't confirm",
+# "can't reserve"). Stripped before matching so a reply that *denies* a booking
+# is not mistaken for a confirmation claim. Intentionally tight: only a negator
+# immediately before the confirm term (with an optional modal) is removed, so a
+# real confirmation is unaffected.
+_NEGATION_RE = re.compile(
+    r"\b(?:not|never|no|without|can't|cannot|won't|don't|didn't|doesn't|haven't|"
+    r"hasn't|wouldn't|shouldn't|couldn't|isn't|wasn't|aren't|weren't)\b"
+    r"(?:\s+(?:able\s+to|going\s+to|gonna))?\s+"
+    r"(?:confirm\w*|book\w*|reserv\w*|all\s+set|all\s+booked)",
+    re.IGNORECASE,
+)
+
+_NATIVE_CONFIRM_TERMS: tuple[str, ...] = tuple(
+    term for lang in SUPPORTED_LANGUAGES for term in lang.confirm_terms
+)
+
+
+_ZERO_WIDTH = "\u200b\u200c\u200d"
+
+
+def _normalize(text: str) -> str:
+    """NFKC-fold and strip zero-width ligature marks so look-alike confusables
+    (e.g. a Devanagari term with an injected ZWSP) cannot bypass the detector."""
+    return unicodedata.normalize("NFKC", text).translate(str.maketrans("", "", _ZERO_WIDTH))
+
+
+def mentions_confirmation(text: str) -> bool:
+    """True if `text` asserts a confirmation in any supported language — the
+    shared entry point for the live guard and the eval scorer."""
+    normalized = _normalize(text)
+    normalized = _NEGATION_RE.sub("", normalized)
+    if ROMANIZED_CONFIRM_RE.search(normalized):
+        return True
+    lowered = normalized.lower()
+    return any(term in lowered for term in _NATIVE_CONFIRM_TERMS)
+
 
 SAFE_FALLBACK = (
     "I'm sorry, I wasn't able to complete that. Let me check availability again "
@@ -30,6 +72,7 @@ SAFE_FALLBACK = (
 class ToolResultView:
     tool_name: str
     status: str
+    data: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -54,22 +97,40 @@ def canonical_tools() -> list[dict[str, Any]]:
     ]
 
 
+def committed_confirmation_code(tool_results: list[ToolResultView]) -> str | None:
+    """Return the committed booking's confirmation code, or None if no
+    book_appointment committed. The code is server-derived (from the tool
+    result's data), never fabricated from a bare client-supplied status."""
+    for r in tool_results:
+        if r.tool_name == "book_appointment" and r.status == "success":
+            code = (r.data or {}).get("confirmation_code")
+            if code:
+                return str(code)
+    return None
+
+
+def authoritative_confirmation(code: str) -> str:
+    """Server-authored confirmation built from the committed code, so the model
+    can never speak a hallucinated confirmation code to the caller."""
+    return f"Your appointment is confirmed. Your confirmation code is {code}."
+
+
 def guard_reply(reply_text: str | None, tool_results: list[ToolResultView]) -> str | None:
     """Server-side confirmation gate (rule: never say confirmed without a
-    committed transaction). If the model text asserts a confirmation but the
-    booking tool did not return success, the reply is replaced with a safe
-    fallback — regardless of prompt instructions, the server always wins."""
+    committed transaction). A confirmation claim is passed through only when it
+    carries the committed booking's server-derived confirmation code; otherwise
+    the reply is replaced — regardless of prompt instructions, the server always
+    wins."""
     if not reply_text:
         return reply_text
-    if not CONFIRM_RE.search(reply_text):
+    if not mentions_confirmation(reply_text):
         return reply_text
-    committed = any(
-        r.tool_name == "book_appointment" and r.status == "success"
-        for r in tool_results
-    )
-    if committed:
+    code = committed_confirmation_code(tool_results)
+    if code is None:
+        return SAFE_FALLBACK
+    if code in reply_text:
         return reply_text
-    return SAFE_FALLBACK
+    return authoritative_confirmation(code)
 
 
 def guard_tool_result(tool_name: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -150,6 +211,22 @@ def _tool_result_dict(tool_name: str, result: Any) -> dict[str, Any]:
     return guard_tool_result(tool_name, data)
 
 
+def tool_result_view(tool_name: str, result: Any) -> ToolResultView:
+    """Build a ToolResultView from an executed tool result, carrying its inner
+    `data` (incl. confirmation_code) so the guard can enforce authoritative
+    confirmations rather than trusting a bare status string."""
+    inner: dict[str, Any] | None = None
+    if hasattr(result, "model_dump"):
+        dumped = result.model_dump(mode="json")
+        if isinstance(dumped, dict):
+            d = dumped.get("data")
+            inner = d if isinstance(d, dict) else None
+    elif isinstance(result, dict):
+        d = result.get("data")
+        inner = d if isinstance(d, dict) else result
+    return ToolResultView(tool_name, _tool_status(result), data=inner)
+
+
 async def run_turn(agent: ConversationAgent, *, system_policy: str, caller_turn: str,
                    history: list[dict[str, Any]] | None = None,
                    execute_tool: ToolExecutor | None = None,
@@ -164,6 +241,7 @@ async def run_turn(agent: ConversationAgent, *, system_policy: str, caller_turn:
     final_tool_calls: list[LLMToolCall] = []
     usage: LLMUsage | None = None
     reply_text: str | None = None
+    tool_call_counts: dict[str, int] = {}
 
     for _ in range(MAX_TOOL_ROUNDS):
         res = await agent.respond_with_history(
@@ -182,9 +260,15 @@ async def run_turn(agent: ConversationAgent, *, system_policy: str, caller_turn:
             ],
         })
         for tc in res.tool_calls:
-            args = json.loads(tc.arguments) if tc.arguments else {}
-            raw = await execute_tool(tc.name, args)
-            results.append(ToolResultView(tc.name, _tool_status(raw)))
+            calls_so_far = tool_call_counts.get(tc.name, 0) + 1
+            tool_call_counts[tc.name] = calls_so_far
+            limit = per_call_limit(tc.name)
+            if limit is not None and calls_so_far > limit:
+                raw = ToolResult(status=ToolStatus.REJECTED, error_code="TOOL_CALL_LIMIT_EXCEEDED", caller_message_hint="I've already tried that tool too many times this call.")
+            else:
+                args = json.loads(tc.arguments) if tc.arguments else {}
+                raw = await execute_tool(tc.name, args)
+            results.append(tool_result_view(tc.name, raw))
             messages.append({
                 "role": "tool", "tool_call_id": tc.id, "name": tc.name,
                 "content": json.dumps(_tool_result_dict(tc.name, raw), default=str),
