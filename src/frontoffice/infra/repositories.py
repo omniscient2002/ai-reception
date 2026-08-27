@@ -84,6 +84,17 @@ class SqlConversationRepository:
             ))
             await session.commit()
 
+    async def list_events(self, session_id: UUID) -> list[ConversationEvent]:
+        async with self._factory() as session:
+            rows = (await session.execute(
+                select(ConversationEventRow).where(ConversationEventRow.session_id == session_id)
+            )).scalars().all()
+            return [
+                ConversationEvent(id=r.id, tenant_id=r.tenant_id, session_id=r.session_id,
+                                  kind=r.kind, payload=r.payload, created_at=r.created_at)
+                for r in rows
+            ]
+
 
 class SqlKnowledgeRepository:
     def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:

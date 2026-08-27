@@ -41,6 +41,9 @@ class _Conversations:
     async def append_event(self, event) -> None:
         self.events.append(event)
 
+    async def list_events(self, session_id):
+        return [e for e in self.events if e.session_id == session_id]
+
 
 class _Knowledge:
     def __init__(self, items: dict[tuple, str] | None = None) -> None:

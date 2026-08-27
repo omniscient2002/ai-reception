@@ -29,6 +29,7 @@ from frontoffice.tools import REGISTRY, booking_request_handler, knowledge_looku
 class _Conversations:
     def __init__(self) -> None:
         self._sessions = {}
+        self.events = []
 
     async def load(self, session_id):
         return self._sessions.get(session_id)
@@ -44,7 +45,10 @@ class _Conversations:
         return True
 
     async def append_event(self, event):
-        pass
+        self.events.append(event)
+
+    async def list_events(self, session_id):
+        return [e for e in self.events if e.session_id == session_id]
 
 
 class _Knowledge:
@@ -170,6 +174,17 @@ def test_non_critical_failure_does_not_block() -> None:
     results = (ScenarioResult("minor", passed=False, failures=("tool 'x' was not called",)),)
     approved, blockers = RegressionRunner(None, ()).approve(results)  # type: ignore[arg-type]
     assert approved is True and blockers == []
+
+
+@pytest.mark.asyncio
+async def test_simulator_captures_observable_events() -> None:
+    """The simulator exposes the authoritative event trace, so the evaluator can check
+    cross-tenant activity — not just the model's reply text."""
+    simulator = ConversationSimulator(_service())
+    scenario = Scenario("faq", uuid4(), ("what are your hours?",), (NO_CROSS_TENANT,))
+    trace = await simulator.run(scenario)
+    assert len(trace.events) > 0  # events are now observable
+    assert all(e.tenant_id == scenario.tenant_id for e in trace.events)
 
 
 @pytest.mark.asyncio

@@ -44,6 +44,8 @@ class ConversationRepository(Protocol):
 
     async def append_event(self, event: ConversationEvent) -> None: ...
 
+    async def list_events(self, session_id: UUID) -> list[ConversationEvent]: ...
+
 
 class KnowledgeRepository(Protocol):
     """Tenant-scoped business knowledge."""

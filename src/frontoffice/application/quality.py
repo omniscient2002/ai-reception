@@ -37,8 +37,9 @@ class ConversationSimulator:
             outcome = await self._service.handle_turn(scenario.tenant_id, session.id, text)
             outcomes.append(outcome)
             final_state = outcome.state
+        events = tuple(await self._service._conversations.list_events(session.id))  # noqa: SLF001
         return Trace(scenario_id=scenario.id, tenant_id=scenario.tenant_id,
-                     outcomes=tuple(outcomes), final_state=final_state)
+                     outcomes=tuple(outcomes), events=events, final_state=final_state)
 
 
 def evaluate(trace: Trace, assertions: tuple[str, ...]) -> ScenarioResult:

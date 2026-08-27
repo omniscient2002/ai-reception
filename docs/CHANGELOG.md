@@ -5,6 +5,22 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-27 — Phases 1–8 full red-team audit
+
+### Fixed
+
+- **Quality Studio cross-tenant evaluator blind spot.** `ConversationSimulator` never captured
+  the conversation events, so `NO_CROSS_TENANT` could only be checked against hand-built
+  traces — a live cross-tenant regression would not be observed by a scenario run. Added
+  `ConversationRepository.list_events`, populated `Trace.events` in the simulator, and added
+  `test_simulator_captures_observable_events`. Evidence: `application/quality.py`,
+  `infra/repositories.py`, `ports/__init__.py`.
+
+### Verification
+
+- Full suite **642 passed**; `ruff` clean; `mypy --strict` clean on `spine`+`frontoffice` (92 files).
+- Mutation harness **60/60 detected** (0 survivors, 0 skips).
+
 ## 2026-08-27 — Phases 5–8: action engine, communications, config, quality studio
 
 ### Phase 5 (action engine + turn fencing) — red-team PASSED
