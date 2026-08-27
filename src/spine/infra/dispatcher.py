@@ -90,7 +90,7 @@ class Dispatcher:
         return dispatched
 
     async def reap(self) -> int:
-        """Reset stale DISPATCHED effects to PENDING (crashed-worker recovery)."""
+        """Reap expired DISPATCHED effects → REQUIRES_RECONCILIATION (unknown, never retry)."""
         return await self._states.reap_stale(self._now())
 
     async def _dispatch_one(self, state: EffectStateRow) -> bool:

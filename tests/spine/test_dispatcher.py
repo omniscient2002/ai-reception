@@ -127,7 +127,7 @@ async def test_unclassified_exception_fails_safe_to_unknown(spine_session_factor
 
 
 @pytest.mark.asyncio
-async def test_stale_worker_cannot_settle_anothers_claim(spine_session_factory) -> None:
+async def test_stale_worker_cannot_settle_after_lease_expiry(spine_session_factory) -> None:
     event_id = await _seed_event(spine_session_factory)
     states = EffectStateRepository(spine_session_factory)
     now = [datetime(2026, 8, 27, tzinfo=UTC)]
@@ -138,15 +138,37 @@ async def test_stale_worker_cannot_settle_anothers_claim(spine_session_factory) 
     claim_a = await states.claim(calendar_key, "worker-a", now[0], lease_seconds=1)
     assert claim_a is not None and claim_a.fencing_token is not None
 
-    # worker A's lease expires; reaper resets to PENDING; worker B claims
+    # Lease expiry → reaper marks it UNKNOWN (reconciliation), never retryable.
     now[0] += timedelta(seconds=2)
     await states.reap_stale(now[0])
-    claim_b = await states.claim(calendar_key, "worker-b", now[0], lease_seconds=30)
-    assert claim_b is not None and claim_b.fencing_token is not None
+    assert await _status(spine_session_factory, calendar_key) == "REQUIRES_RECONCILIATION"
 
-    # worker A's stale token cannot settle worker B's claim
+    # The stale worker can no longer settle: the state moved past DISPATCHED and its
+    # fencing token no longer matches.
     settled = await states.settle(calendar_key, claim_a.fencing_token, status="DONE")
     assert settled is False
-    # worker B's fresh token settles it
-    settled = await states.settle(calendar_key, claim_b.fencing_token, status="DONE")
-    assert settled is True
+
+
+@pytest.mark.asyncio
+async def test_reaper_never_blind_retries_expired_dispatch(spine_session_factory) -> None:
+    """A crashed worker (DISPATCHED past lease) is reconciled, NOT re-dispatched."""
+    event_id = await _seed_event(spine_session_factory)
+    provider = FakeEffectProvider()
+    provider.set_behavior("calendar.sync", "ambiguous")  # provider applied, response lost
+    now = [datetime(2026, 8, 27, tzinfo=UTC)]
+    states = EffectStateRepository(spine_session_factory)
+    dispatcher = _dispatcher(spine_session_factory, provider, lambda: now[0])
+    await dispatcher.materialize()
+    calendar_key = EffectId(event_id, "calendar.sync").key
+
+    # Simulate a worker that claimed, called the provider (which applied), then crashed
+    # before settling: the effect is left DISPATCHED past its lease.
+    await states.claim(calendar_key, "worker-a", now[0], lease_seconds=1)
+    now[0] += timedelta(seconds=2)
+    await states.reap_stale(now[0])
+
+    assert await _status(spine_session_factory, calendar_key) == "REQUIRES_RECONCILIATION"
+    # The dispatcher does NOT re-attempt it (a blind retry would duplicate the effect).
+    attempts_before = provider.attempt_log.count(calendar_key)
+    await dispatcher.dispatch()
+    assert provider.attempt_log.count(calendar_key) == attempts_before

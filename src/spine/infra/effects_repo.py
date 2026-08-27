@@ -121,16 +121,20 @@ class EffectStateRepository:
             return list(result.scalars().all())
 
     async def reap_stale(self, now: datetime) -> int:
-        """Reset stale DISPATCHED effects to PENDING (reaper: a crashed worker's claim).
+        """Reap a DISPATCHED effect whose lease expired.
 
-        Safe because a re-dispatch is idempotent (same effect identity → same provider
-        idempotency key), and the stale worker's fencing token no longer matches.
+        Lease expiry means only that the worker stopped — NOT that the external effect did
+        not happen. The worker may have crashed after the provider applied the effect but
+        before settling. A blind retry here could duplicate a non-idempotent effect, so the
+        reaper marks the effect UNKNOWN (→ REQUIRES_RECONCILIATION) and never PENDING. Only
+        the *worker itself* may request a retry, and only for a ``RetryableEffectError``
+        (which means "definitely did not land").
         """
         async with self._factory() as session:
             result = await session.execute(
                 update(EffectStateRow)
                 .where(EffectStateRow.status == DISPATCHED, EffectStateRow.next_retry_at <= now)
-                .values(status=PENDING, worker=None, fencing_token=None, next_retry_at=None)
+                .values(status=REQUIRES_RECONCILIATION, worker=None, fencing_token=None, next_retry_at=None)
                 .returning(EffectStateRow.effect_key)
             )
             await session.commit()
