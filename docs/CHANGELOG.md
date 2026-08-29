@@ -5,6 +5,20 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Phase 11: audio engine + adaptive endpointing + deadline
+
+- Extracted the inline content-based VAD out of `AgentStreamSession` into a pure
+  `AudioEngine` (`adapters/voice/exotel/audio_engine.py`): PCM buffering, amplitude VAD, and
+  adaptive end-of-turn returning `EndOfTurn{ended, confidence, trailing_silence_ms}`. Added a
+  `TurnDeadline` monotonic helper (`conversation/deadline.py`) and a truthful degraded-response
+  ladder (`conversation/fallback.py`, never speaks a fabricated result). `AgentStreamSession`
+  now delegates buffering/VAD to the engine (behavior-preserving; adaptive `early_end_ratio`
+  defaults to 1.0 = the conservative silence floor). **Why →** this is the endpointing
+  foundation for the sub-500ms pipeline (confidence feeds speculation/controller; the fixed
+  silence timer remains the conservative fallback). **Evidence →** `tests/unit/test_audio_engine.py`
+  (11 tests) + existing `test_agentstream.py` (unchanged behavior). **Result →** full suite 666
+  passed; `ruff` clean; `mypy --strict` clean on the new files.
+
 ## 2026-08-29 — Phase 10: streaming ports + adapters (latency foundation)
 
 - Extended `ports/stt.py` (`transcribe_stream` + `materialize_stt_stream` batch fallback) and

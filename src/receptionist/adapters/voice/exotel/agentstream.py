@@ -1,13 +1,15 @@
 """Exotel AgentStream session (doc §18): realtime bidirectional audio over
 WebSocket. Receives raw PCM from the caller, runs STT -> LLM -> TTS, and sends
 PCM back. Provider-agnostic: STT/LLM/TTS are injected behind ports.
+
+Turn detection (buffering + VAD + adaptive end-of-turn) is delegated to
+``AudioEngine`` (Phase 11); this class owns the STT/LLM/TTS turn pipeline.
 """
 import base64
 import json
 import time
-from array import array
-from typing import Any
 
+from receptionist.adapters.voice.exotel.audio_engine import AudioEngine
 from receptionist.adapters.voice.livekit._audio import pcm_to_wav, resample_pcm16, wav_to_pcm
 from receptionist.conversation.agent import (
     ConversationAgent,
@@ -23,44 +25,33 @@ from receptionist.ports.tts import TTSProvider
 
 logger = get_logger()
 
-# PCM16 amplitude above which a sample counts as "voice" (not line silence).
-_VOICE_THRESHOLD = 500
-
 # Max audio (seconds) kept for a single STT turn; Sarvam rejects > 30s.
 MAX_TURN_SECONDS = 25
-
-
-def _has_voice(payload: bytes) -> bool:
-    samples = array("h")
-    samples.frombytes(payload)
-    return any(abs(s) > _VOICE_THRESHOLD for s in samples)
 
 
 class AgentStreamSession:
     def __init__(self, *, agent: ConversationAgent, stt: STTProvider, tts: TTSProvider,
                  policy: str, language: str, sample_rate: int = 16000,
-                 silence_ms: int = 500, execute_tool: ToolExecutor | None = None) -> None:
+                 silence_ms: int = 500, early_end_ratio: float = 1.0,
+                 execute_tool: ToolExecutor | None = None) -> None:
         self._agent = agent
         self._stt = stt
         self._tts = tts
         self._policy = policy
         self._language = language
         self._sample_rate = sample_rate
-        self._silence_ms = silence_ms
-        self._silence_samples = max(1, int(silence_ms * sample_rate / 1000))
         self._execute_tool = execute_tool
+        self._engine = AudioEngine(
+            sample_rate=sample_rate, silence_ms=silence_ms, early_end_ratio=early_end_ratio,
+        )
         self._stream_sid = ""
-        self._buffer = bytearray()
-        self._history: list[dict[str, Any]] = []
+        self._history: list[dict[str, object]] = []
         self._pending_results: list[ToolResultView] = []
         self._media_chunks = 0
         self._media_bytes = 0
         self._last_media_log = 0.0
-        self._had_voice = False
-        self._trailing_silence = 0
-        self._ready_signaled = False
 
-    def on_start(self, start: dict[str, Any]) -> None:
+    def on_start(self, start: dict[str, object]) -> None:
         self._stream_sid = str(start.get("stream_sid") or start.get("streamSid") or "")
         media_format = start.get("media_format") or start.get("mediaFormat") or {}
         rate = media_format.get("sample_rate", media_format.get("sampleRate"))
@@ -68,18 +59,17 @@ class AgentStreamSession:
             self._sample_rate = rate
         elif isinstance(rate, str) and rate.isdigit() and int(rate) in (8000, 16000, 24000):
             self._sample_rate = int(rate)
-        self._silence_samples = max(1, int(self._silence_ms * self._sample_rate / 1000))
+        self._engine.sample_rate = self._sample_rate
         logger.info(
             "agentstream_start", stream_sid=self._stream_sid,
             caller=start.get("from"), exotel_number=start.get("to"),
             sample_rate=self._sample_rate, media_format=media_format,
-            start_keys=sorted(start.keys()),
+            start_keys=sorted(str(k) for k in start.keys()),
         )
 
     def on_media(self, payload: bytes) -> bool:
         """Buffer a PCM chunk and return True once the caller has been silent
-        for long enough to end the turn (content-based VAD)."""
-        self._buffer.extend(payload)
+        for long enough to end the turn (content-based VAD via AudioEngine)."""
         self._media_chunks += 1
         self._media_bytes += len(payload)
         now = time.monotonic()
@@ -91,44 +81,34 @@ class AgentStreamSession:
                 total_bytes=self._media_bytes,
             )
 
-        if _has_voice(payload):
-            self._had_voice = True
-            self._trailing_silence = 0
-        else:
-            self._trailing_silence += len(payload) // 2  # 16-bit mono samples
-
-        if (self._had_voice and not self._ready_signaled
-                and self._trailing_silence >= self._silence_samples):
-            self._ready_signaled = True
+        verdict = self._engine.feed(payload)
+        if verdict.ended:
             logger.info(
                 "agentstream_silence", stream_sid=self._stream_sid,
-                buffered_bytes=self.buffered_bytes(),
-                trailing_silence_ms=int(self._trailing_silence * 1000 / self._sample_rate),
+                buffered_bytes=self._engine.buffered_bytes(),
+                trailing_silence_ms=verdict.trailing_silence_ms,
+                confidence=round(verdict.confidence, 3),
             )
-            return True
-        return False
+        return verdict.ended
 
     def set_tool_executor(self, execute_tool: ToolExecutor) -> None:
         self._execute_tool = execute_tool
 
     def has_audio(self) -> bool:
-        return len(self._buffer) > 0
+        return self._engine.has_audio()
 
     def buffered_bytes(self) -> int:
-        return len(self._buffer)
+        return self._engine.buffered_bytes()
 
     async def process_turn(self) -> bytes:
         """Run one STT -> LLM -> TTS turn; returns PCM to send back (or b"")."""
-        if not self._buffer:
+        if not self._engine.has_audio():
             return b""
         # Keep only the trailing window (Sarvam STT rejects audio > 30s, and the
         # buffer accumulates the caller's silence between turns).
         max_samples = MAX_TURN_SECONDS * self._sample_rate
-        pcm = bytes(self._buffer[-max_samples * 2:])
-        self._buffer = bytearray()
-        self._had_voice = False
-        self._trailing_silence = 0
-        self._ready_signaled = False
+        pcm = self._engine.drain()[-max_samples * 2:]
+        self._engine.reset()
 
         # Stage 1: PCM -> WAV -> STT
         stage = "stt"
