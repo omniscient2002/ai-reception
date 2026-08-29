@@ -44,10 +44,13 @@ class LatencyMetrics:
             "far_p50": self._pc("far_ms", 50),
             "far_p90": self._pc("far_ms", 90),
             "far_p95": self._pc("far_ms", 95),
+            "far_p99": self._pc("far_ms", 99),
             "fmr_p50": self._pc("fmr_ms", 50),
             "fmr_p90": self._pc("fmr_ms", 90),
             "fmr_p95": self._pc("fmr_ms", 95),
+            "fmr_p99": self._pc("fmr_ms", 99),
             "trc_p50": self._pc("trc_ms", 50),
             "trc_p90": self._pc("trc_ms", 90),
             "trc_p95": self._pc("trc_ms", 95),
+            "trc_p99": self._pc("trc_ms", 99),
         }
