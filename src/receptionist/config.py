@@ -63,7 +63,7 @@ class Settings(BaseSettings):
     llm_timeout_seconds: float = 15.0
 
     # --- STT (doc §20) ---
-    stt_provider: Literal["deepgram", "sarvam"] | None = None
+    stt_provider: Literal["deepgram", "deepgram-streaming", "sarvam"] | None = None
     deepgram_api_key: SecretStr | None = None
     deepgram_model: str = "nova-3"
     sarvam_api_key: SecretStr | None = None

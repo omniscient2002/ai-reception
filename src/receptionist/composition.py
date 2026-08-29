@@ -88,6 +88,10 @@ def build_agent(settings: Any) -> ConversationAgent | None:
 def build_stt_provider(settings: Any) -> STTProvider | None:
     if settings.stt_provider == "deepgram" and settings.deepgram_api_key:
         return DeepgramAdapter(api_key=settings.deepgram_api_key.get_secret_value(), model=settings.deepgram_model)
+    if settings.stt_provider == "deepgram-streaming" and settings.deepgram_api_key:
+        from receptionist.adapters.stt.deepgram_streaming import DeepgramStreamingAdapter
+
+        return DeepgramStreamingAdapter(api_key=settings.deepgram_api_key.get_secret_value(), model=settings.deepgram_model)
     if settings.stt_provider == "sarvam" and settings.sarvam_api_key:
         return SarvamSTTAdapter(api_key=settings.sarvam_api_key.get_secret_value(), model=settings.sarvam_stt_model)
     return None
