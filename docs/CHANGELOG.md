@@ -5,6 +5,29 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Sub-500ms TTFA detailed implementation plan (Phases 9–14)
+
+- Added `docs/features/sub-500ms-ttfa-implementation-plan.md`: the phase-by-phase execution plan
+  continuing from Phases 1–8. **Why →** the architecture analysis (`sub-500ms-ttfa-integration.md`)
+  identified two remaining tracks — the `frontoffice → spine` strangler-fig wiring and the latency
+  layer — that needed an ordered, independently-shippable plan. **Evidence →** VERIFIED that
+  `receptionist` has zero imports of `spine`/`frontoffice` and `frontoffice` has no spine handler
+  wiring; phases target concrete symbols (`ConversationService`, `BookingService`, `route()`,
+  `ports/{stt,tts,llm}.py`). **Result →** plan only; no code changed.
+
+## 2026-08-29 — Sub-500ms TTFA architecture + spine integration plan
+
+- Added `docs/features/sub-500ms-ttfa-integration.md`: analysis of the live voice path vs the
+  frozen `spine`/`frontoffice` layers, a component-by-component mapping, and a strangler-fig
+  integration plan (route the voice harness through `frontoffice` → `spine`, then retrofit the
+  latency layer). **Why →** the sub-500ms design's reliability half is already implemented
+  (Phases 1–8); the missing work is (a) the deferred `frontoffice → spine` wiring named in
+  `docs/MASTER.md` "Known limitations #1", and (b) the streaming/latency layer on the
+  `receptionist` voice edge. **Evidence →** VERIFIED against `agentstream.py`, `ports/{stt,tts,llm}.py`,
+  `spine/{intelligence/router, runtime/decision, runtime/execution, domain/effects, application/booking}.py`,
+  `frontoffice/{application/conversation, infra/intent_classifier, infra/action_engine}.py`.
+  **Result →** plan only; no code changed.
+
 ## 2026-08-27 — Phases 1–8 full red-team audit
 
 ### Fixed

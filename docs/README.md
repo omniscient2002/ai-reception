@@ -40,6 +40,8 @@ AI Voice Receptionist (dental-first) — engineering record. Start here.
 | File | Purpose |
 |---|---|
 | [`features/latency-streaming-pipeline.md`](features/latency-streaming-pipeline.md) | sub-1 s streaming voice pipeline (design + phased implementation) |
+| [`features/sub-500ms-ttfa-integration.md`](features/sub-500ms-ttfa-integration.md) | sub-500ms TTFA architecture + strangler-fig integration of the voice path onto the spine |
+| [`features/sub-500ms-ttfa-implementation-plan.md`](features/sub-500ms-ttfa-implementation-plan.md) | detailed phase-by-phase plan (Phases 9–14) to execute the sub-500ms + spine integration |
 
 ## Company operating system (DSH)
 
