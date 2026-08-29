@@ -5,6 +5,20 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Phase 13: turn identity + bounded speculation + barge-in primitives
+
+- Added `receptionist/conversation/turn_identity.py` (`TurnIdentity`: the
+  `call_id + turn_id + hypothesis_id + transcript_version + generation_id` version tuple for
+  stale-artifact detection), `receptionist/conversation/speculation.py` (`SpeculationBudget`
+  bounding request count / wall-clock lifetime / token volume, and cancel-tokened
+  `run_speculative`), and `receptionist/conversation/interruption.py` (`Interruption` barge-in
+  signal). **Why →** the optional accelerator primitives for the sub-500ms pipeline: speculation
+  is gated (never a P95 dependency), a stale draft is discarded by identity (not timing), and
+  barge-in cancels in-flight work independently. **Evidence →** `tests/unit/test_speculation.py`
+  (9 tests: identity generation/isolation, budget limits/lifetime, interruption cancellation,
+  budget-gated skip). **Result →** full suite 683 passed; `ruff` clean; `mypy --strict` clean on
+  the new files. (Consumption by the async pipeline is the remaining integration step.)
+
 ## 2026-08-29 — Phase 12: deterministic latency controller + template cache
 
 - Added `receptionist/conversation/latency_controller.py` (`decide()` → `ControllerDecision`):
