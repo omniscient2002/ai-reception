@@ -14,7 +14,9 @@ from typing import Any
 from receptionist.adapters.voice.exotel.audio_engine import AudioEngine
 from receptionist.adapters.voice.livekit._audio import pcm_to_wav
 from receptionist.conversation.agent import ConversationAgent, ToolExecutor, ToolResultView
+from receptionist.conversation.interruption import Interruption
 from receptionist.conversation.pipeline import TurnPipeline
+from receptionist.conversation.speculation import SpeculationBudget
 from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.logging import get_logger
 from receptionist.ports.canonical import TranscribeConfig
@@ -35,7 +37,9 @@ class AgentStreamSession:
                  controller: Any | None = None,
                  templates: ResponseTemplateCache | None = None,
                  deadline_ms: float | None = None,
-                 tenant_id: str | None = None) -> None:
+                 tenant_id: str | None = None,
+                 interruption: Interruption | None = None,
+                 speculation_budget: SpeculationBudget | None = None) -> None:
         self._agent = agent
         self._stt = stt
         self._tts = tts
@@ -50,7 +54,8 @@ class AgentStreamSession:
         self._pipeline = TurnPipeline(
             agent=agent, tts=tts, policy=policy, language=language, sample_rate=sample_rate,
             controller=controller, templates=templates, execute_tool=execute_tool,
-            deadline_ms=deadline_ms,
+            deadline_ms=deadline_ms, interruption=interruption,
+            speculation_budget=speculation_budget,
         )
         self._stream_sid = ""
         self._history: list[dict[str, object]] = []

@@ -9,7 +9,9 @@ import pytest
 from receptionist.adapters.voice.livekit._audio import pcm_to_wav
 from receptionist.conversation.agent import ConversationAgent
 from receptionist.conversation.fallback import HANDOFF_REPLY, degraded_reply
+from receptionist.conversation.interruption import Interruption
 from receptionist.conversation.pipeline import TurnPipeline
+from receptionist.conversation.speculation import SpeculationBudget
 from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.ports.canonical import (
     LLMTurnRequest,
@@ -107,3 +109,39 @@ async def test_synthesize_sentence_chunks_into_pcm():
     pcm = await pipeline.synthesize("Namaste. How are you?")
     assert len(pcm) > 0
     assert "Namaste. How are you?" in tts.calls  # sentence-chunked (batch rejoin) synthesis ran
+
+
+@pytest.mark.asyncio
+async def test_barge_in_cancels_llm_turn():
+    interruption = Interruption()
+    pipeline = _pipeline(agent=ConversationAgent(SlowLLM()), interruption=interruption)
+
+    async def request_later() -> None:
+        await asyncio.sleep(0.01)
+        interruption.request()
+
+    (out, _) = await asyncio.gather(
+        pipeline.run(transcript="book an appointment", history=[]),
+        request_later(),
+    )
+    assert out.reply_text == ""  # cancelled → no reply (no fabrication)
+
+
+@pytest.mark.asyncio
+async def test_speculation_budget_gates_llm_turn():
+    interruption = Interruption()
+    budget = SpeculationBudget(max_requests=1, max_wall_clock_ms=10_000)
+    assert budget.acquire_request() is True  # consume the only slot
+    pipeline = _pipeline(agent=ConversationAgent(StubLLM()), interruption=interruption,
+                         speculation_budget=budget)
+    out = await pipeline.run(transcript="book an appointment", history=[])
+    assert out.reply_text == ""  # budget exhausted → skip draft, no reply
+
+
+@pytest.mark.asyncio
+async def test_synthesize_with_interruption_uses_incremental_tts():
+    tts = StubTTS()
+    pipeline = _pipeline(tts=tts, interruption=Interruption())
+    await pipeline.synthesize("First. Second.")
+    # interruption → StreamingTTSAdapter → per-sentence synthesis (incremental, cancellable).
+    assert tts.calls == ["First.", "Second."]

@@ -15,6 +15,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from receptionist.adapters.tts.streaming import StreamingTTSAdapter
 from receptionist.adapters.voice.livekit._audio import resample_pcm16, wav_to_pcm
 from receptionist.conversation.agent import (
     ConversationAgent,
@@ -25,7 +26,9 @@ from receptionist.conversation.agent import (
 )
 from receptionist.conversation.chunker import sentence_chunk_stream
 from receptionist.conversation.fallback import HANDOFF_REPLY, degraded_reply
+from receptionist.conversation.interruption import Interruption
 from receptionist.conversation.latency_controller import ControllerDecision, decide
+from receptionist.conversation.speculation import SpeculationBudget, run_speculative
 from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.logging import get_logger
 from receptionist.ports.canonical import VoiceSpec
@@ -65,6 +68,8 @@ class TurnPipeline:
         templates: ResponseTemplateCache | None = None,
         execute_tool: ToolExecutor | None = None,
         deadline_ms: float | None = None,
+        interruption: Interruption | None = None,
+        speculation_budget: SpeculationBudget | None = None,
     ) -> None:
         self._agent = agent
         self._tts = tts
@@ -75,6 +80,8 @@ class TurnPipeline:
         self._templates = templates
         self._execute_tool = execute_tool
         self._deadline_ms = deadline_ms
+        self._interruption = interruption
+        self._speculation_budget = speculation_budget
 
     def set_templates(self, templates: ResponseTemplateCache | None) -> None:
         """Replace the template cache (wired after tenant resolution on the live path)."""
@@ -114,6 +121,19 @@ class TurnPipeline:
         history: list[dict[str, Any]],
         pending_results: list[ToolResultView],
     ) -> TurnOutput:
+        # Barge-in: race the LLM turn against the interruption (optionally budget-capped).
+        if self._interruption is not None:
+            cancelled, output = await run_speculative(
+                lambda: self._llm_turn_inner(decision, transcript, history, pending_results),
+                interruption=self._interruption,
+                budget=self._speculation_budget,
+            )
+            if cancelled or output is None:
+                return TurnOutput(
+                    reply_text="", history=list(history),
+                    route=decision.route.value, guarded=True,
+                )
+            return output
         if self._deadline_ms is not None:
             try:
                 return await asyncio.wait_for(
@@ -156,9 +176,16 @@ class TurnPipeline:
         )
 
     async def synthesize(self, reply_text: str) -> bytes:
-        """Sentence-chunk the reply into streaming TTS and return resampled PCM."""
+        """Sentence-chunk the reply into streaming TTS and return resampled PCM.
+
+        With an ``Interruption`` the TTS is wrapped for per-sentence incremental output that
+        stops as soon as barge-in is signalled (partial PCM is returned to the caller).
+        """
+        tts: TTSProvider = self._tts
+        if self._interruption is not None:
+            tts = StreamingTTSAdapter(self._tts, interruption=self._interruption)
         pcm = bytearray()
-        async for audio in self._tts.synthesize_stream(
+        async for audio in tts.synthesize_stream(
             sentence_chunk_stream(_once(reply_text)),
             VoiceSpec(language=self._language),
         ):
