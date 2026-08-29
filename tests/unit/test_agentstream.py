@@ -43,6 +43,11 @@ class StubTTS:
     async def synthesize(self, text: str, voice: VoiceSpec) -> SynthesizedAudio:
         return SynthesizedAudio(audio=pcm_to_wav(b"\x00\x00" * 800, 22050, 1), format="wav")
 
+    def synthesize_stream(self, text, voice):
+        from receptionist.ports.tts import materialize_tts_stream
+
+        return materialize_tts_stream(self.synthesize, text, voice)
+
 
 def _voice_chunk() -> bytes:
     return struct.pack("<320h", *([3000] * 320))

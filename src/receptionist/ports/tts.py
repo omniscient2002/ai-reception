@@ -17,12 +17,14 @@ async def materialize_tts_stream(
     text: TextStream,
     voice: VoiceSpec,
 ) -> AsyncIterator[SynthesizedAudio]:
-    """Batch fallback: collect all text chunks, synthesize once, emit a single audio result."""
-    parts: list[str] = []
-    async for chunk in text:
-        parts.append(chunk)
-    full = "".join(parts)
-    if full.strip():
+    """Batch fallback: collect all text chunks, synthesize once, emit a single audio result.
+
+    Chunks are re-joined with a single space (each stripped) so a sentence chunker that strips
+    inter-sentence whitespace still yields natural text for a batch synthesis.
+    """
+    parts = [chunk async for chunk in text]
+    full = " ".join(p.strip() for p in parts if p.strip())
+    if full:
         yield await synthesize(full, voice)
 
 

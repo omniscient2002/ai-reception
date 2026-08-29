@@ -3,23 +3,21 @@ WebSocket. Receives raw PCM from the caller, runs STT -> LLM -> TTS, and sends
 PCM back. Provider-agnostic: STT/LLM/TTS are injected behind ports.
 
 Turn detection (buffering + VAD + adaptive end-of-turn) is delegated to
-``AudioEngine`` (Phase 11); this class owns the STT/LLM/TTS turn pipeline.
+``AudioEngine`` (Phase 11); the post-STT turn (controller → template/LLM →
+streaming TTS) is delegated to ``TurnPipeline`` (Phase 13.5).
 """
 import base64
 import json
 import time
+from typing import Any
 
 from receptionist.adapters.voice.exotel.audio_engine import AudioEngine
-from receptionist.adapters.voice.livekit._audio import pcm_to_wav, resample_pcm16, wav_to_pcm
-from receptionist.conversation.agent import (
-    ConversationAgent,
-    ToolExecutor,
-    ToolResultView,
-    handle_turn,
-    run_turn,
-)
+from receptionist.adapters.voice.livekit._audio import pcm_to_wav
+from receptionist.conversation.agent import ConversationAgent, ToolExecutor, ToolResultView
+from receptionist.conversation.pipeline import TurnPipeline
+from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.logging import get_logger
-from receptionist.ports.canonical import TranscribeConfig, VoiceSpec
+from receptionist.ports.canonical import TranscribeConfig
 from receptionist.ports.stt import STTProvider
 from receptionist.ports.tts import TTSProvider
 
@@ -33,7 +31,11 @@ class AgentStreamSession:
     def __init__(self, *, agent: ConversationAgent, stt: STTProvider, tts: TTSProvider,
                  policy: str, language: str, sample_rate: int = 16000,
                  silence_ms: int = 500, early_end_ratio: float = 1.0,
-                 execute_tool: ToolExecutor | None = None) -> None:
+                 execute_tool: ToolExecutor | None = None,
+                 controller: Any | None = None,
+                 templates: ResponseTemplateCache | None = None,
+                 deadline_ms: float | None = None,
+                 tenant_id: str | None = None) -> None:
         self._agent = agent
         self._stt = stt
         self._tts = tts
@@ -41,8 +43,14 @@ class AgentStreamSession:
         self._language = language
         self._sample_rate = sample_rate
         self._execute_tool = execute_tool
+        self._tenant_id = tenant_id
         self._engine = AudioEngine(
             sample_rate=sample_rate, silence_ms=silence_ms, early_end_ratio=early_end_ratio,
+        )
+        self._pipeline = TurnPipeline(
+            agent=agent, tts=tts, policy=policy, language=language, sample_rate=sample_rate,
+            controller=controller, templates=templates, execute_tool=execute_tool,
+            deadline_ms=deadline_ms,
         )
         self._stream_sid = ""
         self._history: list[dict[str, object]] = []
@@ -50,6 +58,9 @@ class AgentStreamSession:
         self._media_chunks = 0
         self._media_bytes = 0
         self._last_media_log = 0.0
+
+    def set_tenant_id(self, tenant_id: str) -> None:
+        self._tenant_id = tenant_id
 
     def on_start(self, start: dict[str, object]) -> None:
         self._stream_sid = str(start.get("stream_sid") or start.get("streamSid") or "")
@@ -134,59 +145,48 @@ class AgentStreamSession:
             pcm_bytes=len(pcm), latency_ms=int((time.perf_counter() - started) * 1000),
         )
 
-        # Stage 2: transcript -> LLM (+ tool loop when wired)
-        stage = "llm"
+        # Stages 2+3: controller → template/LLM → guarded reply → streaming TTS → PCM.
+        stage = "pipeline"
         started = time.perf_counter()
         try:
-            if self._execute_tool is not None:
-                turn, self._history = await run_turn(
-                    self._agent, system_policy=self._policy, caller_turn=transcript.text,
-                    history=self._history, execute_tool=self._execute_tool,
-                )
-            else:
-                turn = await handle_turn(
-                    self._agent, system_policy=self._policy, caller_turn=transcript.text,
-                    history=self._history, tool_results=self._pending_results,
-                )
-                if turn.reply_text:
-                    self._history.append({"role": "user", "content": transcript.text})
-                    self._history.append({"role": "assistant", "content": turn.reply_text})
+            output = await self._pipeline.run(
+                transcript=transcript.text, history=self._history,
+                tenant_id=self._tenant_id, pending_results=self._pending_results,
+            )
+            self._history = output.history
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "agentstream_turn_failed", stream_sid=self._stream_sid, stage=stage,
                 error=str(exc), latency_ms=int((time.perf_counter() - started) * 1000),
             )
             return b""
-        if not turn.reply_text:
+        if not output.reply_text:
             logger.info(
                 "agentstream_llm", stream_sid=self._stream_sid, reply_len=0, empty=True,
-                tool_calls=[tc.name for tc in turn.tool_calls],
+                route=output.route, template_hit=output.template_hit,
+                tool_calls=list(output.tool_calls),
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )
             return b""
         logger.info(
             "agentstream_llm", stream_sid=self._stream_sid,
-            reply_len=len(turn.reply_text), guarded=turn.guarded,
-            tool_calls=[tc.name for tc in turn.tool_calls],
+            reply_len=len(output.reply_text), guarded=output.guarded,
+            route=output.route, template_hit=output.template_hit,
+            tool_calls=list(output.tool_calls),
             latency_ms=int((time.perf_counter() - started) * 1000),
         )
 
-        # Stage 3: LLM reply -> TTS -> PCM
-        stage = "tts"
-        started = time.perf_counter()
         try:
-            audio = await self._tts.synthesize(turn.reply_text, VoiceSpec(language=self._language))
-            out_pcm, src_rate, _ = wav_to_pcm(audio.audio)
-            out_pcm = resample_pcm16(out_pcm, src_rate, self._sample_rate)
+            out_pcm = await self._pipeline.synthesize(output.reply_text)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
-                "agentstream_turn_failed", stream_sid=self._stream_sid, stage=stage,
+                "agentstream_turn_failed", stream_sid=self._stream_sid, stage="tts",
                 error=str(exc), latency_ms=int((time.perf_counter() - started) * 1000),
             )
             return b""
         logger.info(
             "agentstream_tts", stream_sid=self._stream_sid, audio_bytes=len(out_pcm),
-            src_rate=src_rate, dst_rate=self._sample_rate,
+            dst_rate=self._sample_rate,
             latency_ms=int((time.perf_counter() - started) * 1000),
         )
 
