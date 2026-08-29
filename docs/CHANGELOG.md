@@ -5,6 +5,27 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Phase 14: benchmark harness + latency/cost model
+
+- Added `receptionist/evals/latency.py` (`percentile` nearest-rank + `LatencyMetrics` reporting
+  FAR/FMR/TRC P50/P90/P95), `receptionist/evals/cost.py` (`CostRates` + `estimate_call_cost` +
+  `cost_per_successful_call`), and `receptionist/evals/benchmark.py` (`run_benchmark` driving a
+  `TurnPipeline` over a corpus → `BenchmarkReport` with a go/no-go `fmr_p95_under_ceiling` gate).
+  **Why →** the sub-500ms target must be *measured* (FMR P95), never claimed; the metric that
+  matters for cost is per *successful* call. **Evidence →** `tests/unit/test_benchmark.py`
+  (5 tests: percentile, metrics report, cost components, cost/successful, runner). **Result →**
+  full suite 694 passed; `ruff` clean; `mypy --strict` clean on the new files.
+
+## 2026-08-29 — Phase 13.5: turn pipeline orchestration
+
+- Added `receptionist/conversation/pipeline.py` (`TurnPipeline`: controller → template/LLM →
+  sentence-chunked streaming TTS, with deadline → truthful degraded reply and escalation →
+  handoff) and wired it into `AgentStreamSession.process_turn` (batch path unchanged as the
+  capability-detected fallback). **Why →** this is the integration that actually *wires* the
+  Phase 9–13 building blocks into the live turn. **Evidence →** `tests/unit/test_pipeline.py`
+  (6 tests) + existing `test_agentstream.py`. **Result →** full suite 689 passed; `ruff` +
+  `mypy --strict` clean.
+
 ## 2026-08-29 — Phase 13: turn identity + bounded speculation + barge-in primitives
 
 - Added `receptionist/conversation/turn_identity.py` (`TurnIdentity`: the
