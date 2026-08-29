@@ -229,7 +229,11 @@ async def agentstream_ws(ws: WebSocket) -> None:
             if pcm:
                 logger.info("agentstream_outbound", stream_sid=session._stream_sid,
                             audio_bytes=len(pcm))
-                await ws.send_text(session.outgoing_media(pcm))
+                # Stream the reply in ~100ms chunks (Exotel streams media in small frames;
+                # a single frame over the reply would exceed the 1MB WebSocket limit).
+                chunk = 3200  # 16kHz 16-bit mono: 3200 bytes = 100ms
+                for i in range(0, len(pcm), chunk):
+                    await ws.send_text(session.outgoing_media(pcm[i:i + chunk]))
 
     worker: asyncio.Task[None] | None = None
     redis_client: Any | None = None
