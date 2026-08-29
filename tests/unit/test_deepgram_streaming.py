@@ -76,7 +76,7 @@ async def test_transcribe_stream_yields_partials_and_stops_on_speech_final(monke
                     "channel": {"alternatives": [{"transcript": "hello world"}]}}),
     ])
 
-    monkeypatch.setattr(websockets, "connect", lambda url, extra_headers=None: ws)
+    monkeypatch.setattr(websockets, "connect", lambda url, additional_headers=None: ws)
 
     adapter = DeepgramStreamingAdapter(api_key="k")
     results = [t async for t in adapter.transcribe_stream(_chunks(b"a", b"b"), TranscribeConfig())]

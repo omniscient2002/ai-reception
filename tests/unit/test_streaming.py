@@ -130,21 +130,49 @@ async def test_elevenlabs_synthesize_stream_uses_batch_fallback():
 
 
 @pytest.mark.asyncio
-async def test_openai_stream_turn_replays_as_single_delta():
+async def test_openai_stream_turn_streams_sse_deltas():
     from receptionist.ports.canonical import LLMTurnRequest
 
+    sse = (
+        'data: {"choices":[{"delta":{"content":"hel"},"finish_reason":null}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"lo"},"finish_reason":null}]}\n\n'
+        "data: [DONE]\n\n"
+    )
     with respx.mock as mock:
         mock.post("https://api.openai.com/v1/chat/completions").mock(
-            return_value=httpx.Response(200, json={
-                "choices": [{"message": {"content": "hello"}}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
-            })
+            return_value=httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
         )
         events = await _collect(OpenAIAdapter(api_key="k").stream_turn(
             LLMTurnRequest(system_policy="s", caller_turn="hi")
         ))
     assert events[-1].finished is True
     assert "".join(e.delta for e in events) == "hello"
+
+
+@pytest.mark.asyncio
+async def test_openai_stream_turn_accumulates_tool_calls():
+    from receptionist.ports.canonical import LLMTurnRequest
+
+    sse = (
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","function":{"name":"book","arguments":""}}]},"finish_reason":null}]}\n\n'
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"{\\"when\\":"}}]},"finish_reason":null}]}\n\n'
+        'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"tomorrow\\"}"}}]},"finish_reason":"tool_calls"}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+    with respx.mock as mock:
+        mock.post("https://api.openai.com/v1/chat/completions").mock(
+            return_value=httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
+        )
+        events = await _collect(OpenAIAdapter(api_key="k").stream_turn(
+            LLMTurnRequest(system_policy="s", caller_turn="hi")
+        ))
+    assert events[-1].finished is True
+    assert events[-1].tool_calls[0].name == "book"
+    assert events[-1].tool_calls[0].arguments == '{"when":"tomorrow"}'
+
+
+def test_openai_capabilities_streaming_llm_true():
+    assert OpenAIAdapter(api_key="k").capabilities == TransportCapabilities(streaming_llm=True)
 
 
 # --- declared capabilities ---

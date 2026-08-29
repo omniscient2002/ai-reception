@@ -64,6 +64,11 @@ def _build_single_llm(settings: Any, provider: str | None) -> LLMProvider | None
             api_key=settings.openai_api_key.get_secret_value(), model=settings.openai_model,
             base_url=settings.openai_base_url, timeout_seconds=settings.llm_timeout_seconds,
         )
+    if provider == "groq" and settings.groq_api_key:
+        return OpenAIAdapter(
+            api_key=settings.groq_api_key.get_secret_value(), model=settings.groq_model,
+            base_url="https://api.groq.com/openai/v1", timeout_seconds=settings.llm_timeout_seconds,
+        )
     return None
 
 

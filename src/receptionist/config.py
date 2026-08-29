@@ -53,13 +53,15 @@ class Settings(BaseSettings):
     razorpay_webhook_secret: SecretStr | None = None
 
     # --- LLM (doc §19) ---
-    llm_provider: Literal["gemini", "openai"] | None = None
+    llm_provider: Literal["gemini", "openai", "groq"] | None = None
     gemini_api_key: SecretStr | None = None
     gemini_model: str = "gemini-3.6-flash"
     openai_api_key: SecretStr | None = None
     openai_model: str = "gpt-4.1-mini"
     openai_base_url: str = "https://api.openai.com/v1"
-    llm_fallback_provider: Literal["gemini", "openai"] | None = None
+    groq_api_key: SecretStr | None = None
+    groq_model: str = "openai/gpt-oss-20b"
+    llm_fallback_provider: Literal["gemini", "openai", "groq"] | None = None
     llm_timeout_seconds: float = 15.0
 
     # --- STT (doc §20) ---

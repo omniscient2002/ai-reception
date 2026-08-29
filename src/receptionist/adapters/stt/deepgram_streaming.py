@@ -69,7 +69,9 @@ class DeepgramStreamingAdapter:
 
         url = self._build_url(cfg)
         try:
-            async with websockets.connect(url, extra_headers={"Authorization": f"Token {self._api_key}"}) as ws:
+            async with websockets.connect(
+                url, additional_headers=[("Authorization", f"Token {self._api_key}")],
+            ) as ws:
                 sender = asyncio.create_task(self._send_audio(ws, audio))
                 try:
                     async for raw in ws:

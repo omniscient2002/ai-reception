@@ -1,5 +1,11 @@
-"""OpenAI-compatible LLM adapter (doc §19). Primary fallback and the base for
-any OpenAI-compatible self-hosted endpoint (vLLM later)."""
+"""OpenAI-compatible LLM adapter (doc §19): batch + native SSE streaming.
+
+Works against any OpenAI-compatible endpoint (OpenAI, aihubmix, Groq, vLLM, …) by setting
+``base_url``. ``complete_turn`` is the batch contract; ``stream_turn`` is a real Server-Sent
+Events stream (``stream=true``) that yields content deltas as they arrive and a terminal event
+carrying any accumulated tool calls. ``TransportCapabilities(streaming_llm=True)``.
+"""
+import json
 import time
 from collections.abc import AsyncIterator
 
@@ -18,7 +24,6 @@ from receptionist.ports.canonical import (
     TransportCapabilities,
     UnauthorizedError,
 )
-from receptionist.ports.llm import materialize_stream
 
 _BASE = "https://api.openai.com/v1"
 
@@ -41,7 +46,7 @@ class OpenAIAdapter:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
 
-    async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
+    def _messages(self, req: LLMTurnRequest) -> list[dict[str, object]]:
         messages: list[dict[str, object]] = [{"role": "system", "content": req.system_policy}]
         for h in req.history:
             role = h.get("role", "user")
@@ -65,17 +70,23 @@ class OpenAIAdapter:
                 messages.append({"role": role, "content": h.get("content", "")})
         if req.caller_turn:
             messages.append({"role": "user", "content": req.caller_turn})
+        return messages
 
+    def _body(self, req: LLMTurnRequest, *, stream: bool) -> dict[str, object]:
         body: dict[str, object] = {
             "model": self._model,
-            "messages": messages,
+            "messages": self._messages(req),
             "temperature": 0.2,
+            "stream": stream,
         }
         if req.tools:
             body["tools"] = [
                 {"type": "function", "function": t} for t in req.tools
             ]
+        return body
 
+    async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
+        body = self._body(req, stream=False)
         url = f"{self._base_url}/chat/completions"
         started = time.perf_counter()
         try:
@@ -117,10 +128,63 @@ class OpenAIAdapter:
             tool_calls=tool_calls, usage=usage,
         )
 
-    def stream_turn(self, req: LLMTurnRequest) -> AsyncIterator[LLMStreamEvent]:
-        # Native SSE streaming UNVERIFIED — batch fallback until a native stream is proven.
-        return materialize_stream(self.complete_turn, req)
+    async def stream_turn(self, req: LLMTurnRequest) -> AsyncIterator[LLMStreamEvent]:
+        """Native SSE stream: yield content deltas, then a terminal event with tool calls."""
+        body = self._body(req, stream=True)
+        url = f"{self._base_url}/chat/completions"
+        started = time.perf_counter()
+        tool_fragments: dict[int, dict[str, str]] = {}
+        try:
+            async with httpx.AsyncClient(timeout=self._timeout) as client:
+                async with client.stream(
+                    "POST", url, json=body,
+                    headers={"Authorization": f"Bearer {self._api_key}"},
+                ) as response:
+                    if response.status_code != 200:
+                        body_text = (await response.aread()).decode("utf-8", "replace")
+                        raise _map_error(response.status_code, body_text)
+                    async for line in response.aiter_lines():
+                        if not line.startswith("data:"):
+                            continue
+                        data = line[5:].strip()
+                        if data == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data)
+                        except ValueError:
+                            continue
+                        choice = (chunk.get("choices") or [{}])[0]
+                        delta = choice.get("delta") or {}
+                        if delta.get("content"):
+                            yield LLMStreamEvent(delta=delta["content"])
+                        for tc in delta.get("tool_calls") or []:
+                            idx = int(tc.get("index", 0))
+                            frag = tool_fragments.setdefault(idx, {"id": "", "name": "", "arguments": ""})
+                            if tc.get("id"):
+                                frag["id"] = str(tc["id"])
+                            fn = tc.get("function") or {}
+                            if fn.get("name"):
+                                frag["name"] = str(fn["name"])
+                            if fn.get("arguments"):
+                                frag["arguments"] += str(fn["arguments"])
+        except httpx.TimeoutException as exc:
+            raise ProviderTimeoutError("openai timed out") from exc
+        except httpx.RequestError as exc:
+            raise ProviderUnavailableError(f"openai network error: {exc}") from exc
+
+        tool_calls = [
+            LLMToolCall(name=f["name"], arguments=f["arguments"], id=f["id"])
+            for f in tool_fragments.values()
+        ]
+        yield LLMStreamEvent(
+            tool_calls=tool_calls,
+            usage=LLMUsage(
+                input_tokens=0, output_tokens=0,
+                latency_ms=int((time.perf_counter() - started) * 1000),
+            ),
+            finished=True,
+        )
 
     @property
     def capabilities(self) -> TransportCapabilities:
-        return TransportCapabilities(streaming_llm=False)
+        return TransportCapabilities(streaming_llm=True)
