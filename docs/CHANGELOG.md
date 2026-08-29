@@ -5,6 +5,20 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Phase 9: frontoffice → spine strangler-fig composition
+
+- Added `spine/composition.py` (`build_booking_service`) and `frontoffice/composition.py`
+  (`build_conversation_service` / `build_tool_executor` / `spine_booking_handler`), wiring the
+  front-office `booking.request` tool handler to the frozen spine `BookingService`. **Why →**
+  this is the deferred strangler-fig completion named in `docs/MASTER.md` "Known limitations #1"
+  and `docs/spine/HANDOFF.md` "Next task": the voice path's consequential writes must flow
+  through the spine, not the prototype's parallel tool loop. **Evidence →** VERIFIED the seam
+  (front-office `ToolRequest` strings → spine `Proposal` UUID/`TimeWindow` + `AuthenticatedIdentity`
+  → `BookingService.book` → `ToolResult`) with `tests/integration/test_phase9_composition.py`
+  (end-to-end confirm, slot-conflict safety, 100-concurrent single-winner). **Result →** full
+  suite 645 passed; `ruff` clean; `mypy --strict` clean. Live-path rewire (agentstream →
+  `ConversationService`) remains, pending a resource/tz/identity adapter (see HANDOFF.md).
+
 ## 2026-08-29 — Sub-500ms TTFA detailed implementation plan (Phases 9–14)
 
 - Added `docs/features/sub-500ms-ttfa-implementation-plan.md`: the phase-by-phase execution plan

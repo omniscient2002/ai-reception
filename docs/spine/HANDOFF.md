@@ -98,6 +98,36 @@ Tables: `spine_bookings`, `spine_outbox_events`, `spine_action_executions` (appe
 
 Do not proceed to a *further* provider until Phase 3 passes red-team.
 
+## Phase 9 — strangler-fig composition (DONE, 2026-08-29)
+
+The `frontoffice → spine` wiring (the deferred step named in `docs/MASTER.md` "Known
+limitations #1") is now built and tested:
+
+- `spine/composition.py` — `build_booking_service(session_factory)` assembles the frozen write
+  path (`SqlBookingRepository` + `DecisionEngine` + `ExecutionEngine` + `PostgresClaimStore` +
+  `SqlSnapshotProvider` + `default_authorization`). The reference wiring the tests constructed
+  inline is now a single call site.
+- `frontoffice/composition.py` — `build_conversation_service(...)`/`build_tool_executor(...)`
+  wires the front-office engine with a `booking.request` handler that bridges to the spine:
+  string args (`resource_id`, `window_start`/`window_end`) → typed `Proposal` (`UUID` +
+  `TimeWindow`, naive timestamps localized to the business tz) → `BookingService.book` →
+  `ToolResult` whose `confirmation_code` is present only on a committed confirmed booking
+  (zero-fabrication gate preserved end-to-end).
+- `tests/integration/test_phase9_composition.py` — 3 tests: end-to-end confirm (spine_bookings +
+  outbox + audit), slot-conflict safety (no fabrication), and 100-concurrent single-winner
+  through the front-office executor.
+
+Full suite **645 passed**, `ruff` clean, `mypy --strict` clean.
+
+**Remaining for the live-path rewire (next increment):** the Exotel `agentstream` turn loop still
+calls `receptionist/conversation/agent.py::run_turn` (the prototype's AI tool loop), not
+`frontoffice.ConversationService`. Bridging it is *not* a drop-in swap: the front-office
+`booking.request` flow takes a bare `resource_id` + window, while the live path owns the richer
+`check_availability` → slot-hold → `book_appointment(doctor_id, slot_hold_token)` conversation.
+The rewire needs a resource/tz/identity adapter (resolve doctor→`resource_id` UUID server-side,
+supply the tenant's real `agent_id` as `actor_id`) before `run_turn` can be retired from the
+realtime path without regressing slot-hold behavior.
+
 ## What the next agent must NOT change
 - The frozen spine invariants (above).
 - The generic `ports/` contracts and the `dispatcher`/`reconciler`/`reaper` behavior (already generic across 3 providers).
