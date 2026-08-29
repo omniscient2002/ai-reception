@@ -19,7 +19,7 @@ import uuid
 import websockets
 
 from receptionist.adapters.voice.livekit._audio import wav_to_pcm
-from receptionist.composition import build_stt_provider, build_tts_provider
+from receptionist.composition import build_tts_provider
 from receptionist.config import get_settings
 from receptionist.ports.canonical import VoiceSpec
 
@@ -31,7 +31,8 @@ CALLER = "+919999999999"
 async def _speak(tts, text: str) -> bytes:
     audio = await tts.synthesize(text, VoiceSpec(language="en-IN"))
     pcm, rate, _ = wav_to_pcm(audio.audio)
-    assert rate == 16000, f"expected 16kHz, got {rate}"
+    if rate != 16000:
+        raise ValueError(f"expected 16kHz, got {rate}")
     return pcm
 
 
@@ -39,10 +40,12 @@ async def main(utterance: str = "What are your opening hours?") -> None:
     settings = get_settings()
     token = settings.agentstream_token.get_secret_value() if settings.agentstream_token else None
     if not token:
-        print("AGENTSTREAM_TOKEN not set"); return
+        print("AGENTSTREAM_TOKEN not set")
+        return
     tts = build_tts_provider(settings)
     if tts is None:
-        print("no TTS configured"); return
+        print("no TTS configured")
+        return
 
     # 1. synthesize the caller's utterance (real audio)
     t = time.perf_counter()
@@ -77,7 +80,7 @@ async def main(utterance: str = "What are your opening hours?") -> None:
         while True:
             try:
                 raw = await asyncio.wait_for(ws.recv(), timeout=40)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 break
             ev = json.loads(raw)
             if ev.get("event") == "media":
