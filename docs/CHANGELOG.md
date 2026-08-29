@@ -5,6 +5,40 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Sarvam Realtime interim STT (early-TTS hit rate 45% → 93%)
+
+- **Provider benchmark (VERIFIED, real keys, same corpus)** — interim cadence:
+
+  | provider | first-partial P50 | P90 | mean partials | accuracy |
+  |---|---|---|---|---|
+  | **Sarvam Realtime** (`saaras:v3-realtime`, fast) | **241 ms** | **291 ms** | **11.5** | **1.00** |
+  | Deepgram Nova-3 | 734 ms | 819 ms | 1.3 | 0.78 |
+
+  Deepgram Flux is **not available** on this key (`/v2/listen` → HTTP 400). Nova-3 also errors on
+  `language=hi-IN`.
+- **Change →** new `SarvamRealtimeAdapter` (`adapters/stt/sarvam_realtime.py`): `saaras:v3-realtime`
+  WebSocket behind `STTProvider.transcribe_stream` (partials + finals, `session.end` on audio
+  exhaustion), `TransportCapabilities(streaming_stt=True)`, circuit breaker, batch fallback via
+  `SarvamSTTAdapter`. Wired as `stt_provider="sarvam-realtime"`; Sarvam batch remains the
+  authoritative final (`build_stt_fallback_provider`). No EoT/architecture change; interim-derived
+  output stays provisional (template-only early TTS, no mutating actions).
+- **Evidence →** `tests/unit/test_sarvam_realtime.py` (5); unit **541** + api/security/concurrency/
+  db/integration **88** green; `ruff` + `mypy --strict` clean.
+
+**Measured live (VERIFIED, real Sarvam + Cartesia):**
+
+| turn type | n | early-TTS hit | FMR (ms) |
+|---|---|---|---|
+| template (hours/location/pricing) | 14 | **13/14 (93%)** | 244–294 (P50 ≈ 258, **P95 ≈ 294**) |
+| LLM/tool | 1 | n/a | 648–2715 (LLM-bound) |
+
+- **Result →** success criteria met for the deterministic receptionist workflows: early-TTS hit
+  rate **≥80%** (93%) and **P95 < 450 ms** (~294 ms) on real providers. Sarvam Realtime's ~240 ms
+  first-partial (vs Nova-3's ~730 ms) makes the interim reliably available/routable at EoT.
+- **Next bottleneck** — the LLM/tool turn path (non-template): Sarvam batch final (~370 ms) +
+  LLM (reasoning model `deep-deepseek-v4-pro`, 0.6–2.3 s) + TTS. This is now LLM-latency-bound,
+  not STT/EoT-bound.
+
 ## 2026-08-30 — STT tail-latency comparison + provider strategy (Sarvam authoritative final)
 
 - **Provider benchmark (VERIFIED, real keys, 16 samples/provider)** — end-of-turn finalization:

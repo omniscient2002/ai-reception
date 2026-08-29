@@ -99,6 +99,10 @@ def build_stt_provider(settings: Any) -> STTProvider | None:
         return DeepgramStreamingAdapter(api_key=settings.deepgram_api_key.get_secret_value(), model=settings.deepgram_model)
     if settings.stt_provider == "sarvam" and settings.sarvam_api_key:
         return SarvamSTTAdapter(api_key=settings.sarvam_api_key.get_secret_value(), model=settings.sarvam_stt_model)
+    if settings.stt_provider == "sarvam-realtime" and settings.sarvam_api_key:
+        from receptionist.adapters.stt.sarvam_realtime import SarvamRealtimeAdapter
+
+        return SarvamRealtimeAdapter(api_key=settings.sarvam_api_key.get_secret_value())
     return None
 
 
