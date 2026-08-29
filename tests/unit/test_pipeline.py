@@ -58,7 +58,7 @@ def _pipeline(**kw) -> TurnPipeline:
 @pytest.mark.asyncio
 async def test_faq_routes_to_template_no_llm():
     templates = ResponseTemplateCache()
-    templates.put(tenant_id="t1", key="faq", version=1, text="We're open 9 to 5.")
+    templates.put(tenant_id="t1", key="hours", version=1, text="We're open 9 to 5.")
     pipeline = _pipeline(templates=templates)
 
     out = await pipeline.run(transcript="what are your hours?", history=[], tenant_id="t1")

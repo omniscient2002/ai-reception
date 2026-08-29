@@ -76,6 +76,10 @@ class TurnPipeline:
         self._execute_tool = execute_tool
         self._deadline_ms = deadline_ms
 
+    def set_templates(self, templates: ResponseTemplateCache | None) -> None:
+        """Replace the template cache (wired after tenant resolution on the live path)."""
+        self._templates = templates
+
     async def run(
         self,
         *,

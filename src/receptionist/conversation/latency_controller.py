@@ -28,6 +28,26 @@ _TIER_BY_ROUTE: dict[Route, str] = {
 }
 
 
+def _faq_kind(text: str) -> str:
+    """Map an FAQ utterance to a curated-knowledge kind (the template cache key)."""
+    lower = text.lower()
+    if any(w in lower for w in ("hour", "open", "clos", "timing", "schedule")):
+        return "hours"
+    if any(w in lower for w in ("price", "cost", "fee", "charge", "rate")):
+        return "pricing"
+    if any(w in lower for w in ("location", "address", "where", "direction", "reach")):
+        return "location"
+    if any(w in lower for w in ("contact", "phone", "email", "number")):
+        return "contact"
+    return "faq"
+
+
+def _template_key(intent: Intent, text: str) -> str:
+    if intent is Intent.FAQ:
+        return _faq_kind(text)
+    return str(intent.value)
+
+
 @dataclass(frozen=True)
 class ControllerDecision:
     """One turn's routing decision (deterministic; logged for audit/telemetry)."""
@@ -71,6 +91,6 @@ def decide(
     return ControllerDecision(
         route=chosen,
         tier=_TIER_BY_ROUTE.get(chosen),
-        template_key=classification.intent.value if fact_answer else None,
+        template_key=_template_key(classification.intent, caller_text) if fact_answer else None,
         escalate=(chosen is Route.HUMAN),
     )

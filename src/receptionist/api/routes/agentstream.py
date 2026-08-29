@@ -22,10 +22,13 @@ from receptionist.adapters.voice.exotel.agentstream import AgentStreamSession
 from receptionist.api.deps import redis_dependency, rls_uow_factory, session_factory
 from receptionist.composition import build_agent
 from receptionist.config import Settings, get_settings
+from receptionist.conversation.templates import build_business_templates
 from receptionist.conversation.tools.router import execute_tool as execute_tool_router
 from receptionist.conversation.tools.schemas import ToolContext
 from receptionist.infrastructure.db.models import (
     Agent,
+    Business,
+    BusinessHour,
     Call,
     Conversation,
     PhoneNumber,
@@ -90,10 +93,11 @@ async def _resolve_phone(owner: Any, dest_e164: str | None) -> PhoneNumber | Non
 
 
 async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Settings,
-                                    start: dict[str, Any]) -> tuple[Any, Any] | None:
+                                    start: dict[str, Any]) -> tuple[Any, Any, str, Any] | None:
     """Resolve tenant from the Exotel destination number (server-derived, never
-    from caller input) and wire a tool executor backed by RLS. Returns
-    (execute_tool, redis) or None when resolution fails (speech-only fallback)."""
+    from caller input), seed the response template cache from authoritative business data, and
+    wire a tool executor backed by RLS. Returns (execute_tool, redis, tenant_id, templates) or
+    None when resolution fails (speech-only fallback)."""
     dest = _to_e164(start.get("to"))
     caller = _to_e164(start.get("from"))
 
@@ -117,6 +121,14 @@ async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Setti
             return None
         business_id = uuid.UUID(str(agent.business_id))
         agent_id = uuid.UUID(str(agent.id))
+        business = (await tx.session.execute(
+            select(Business).where(Business.id == business_id)
+        )).scalars().first()
+        hour_rows = (await tx.session.execute(
+            select(BusinessHour).where(
+                BusinessHour.tenant_id == tenant_id, BusinessHour.business_id == business_id,
+            )
+        )).scalars().all()
         conversation = Conversation(tenant_id=tenant_id, agent_id=agent_id, channel="phone")
         tx.session.add(conversation)
         await tx.session.flush()
@@ -129,6 +141,8 @@ async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Setti
         tx.session.add(call)
         await tx.session.flush()
         call_id = uuid.UUID(str(call.id))
+
+    templates = _build_templates(tenant_id=str(tenant_id), business=business, hours=hour_rows)
 
     redis = redis_dependency()
 
@@ -144,7 +158,42 @@ async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Setti
             redis=redis, settings=settings,
         )
 
-    return execute_tool, redis
+    return execute_tool, redis, str(tenant_id), templates
+
+
+_WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def _fmt_time(t: Any) -> str:
+    hour12 = t.hour % 12 or 12
+    return f"{hour12}:{t.minute:02d}{'AM' if t.hour < 12 else 'PM'}"
+
+
+def _build_templates(*, tenant_id: str, business: Business | None, hours: list[BusinessHour]) -> Any:
+    """Seed the deterministic template cache from authoritative business data (no invented copy)."""
+    address: str | None = None
+    if business is not None and isinstance(business.address, dict):
+        parts = [str(v) for v in business.address.values() if v]
+        address = ", ".join(parts) if parts else None
+
+    hours_text: str | None = None
+    if hours:
+        by_day: dict[int, tuple[str, str]] = {}
+        for h in hours:
+            by_day[h.weekday] = (_fmt_time(h.start_time), _fmt_time(h.end_time))
+        spans = [
+            f"{_WEEKDAYS[d]} {start} to {end}" for d, (start, end) in sorted(by_day.items())
+        ]
+        if spans:
+            hours_text = "Our hours are: " + "; ".join(spans) + "."
+
+    return build_business_templates(
+        tenant_id=tenant_id,
+        name=business.name if business is not None else "the clinic",
+        address=address,
+        phone=business.phone_e164 if business is not None else None,
+        hours_text=hours_text,
+    )
 
 @router.websocket("/agentstream")
 async def agentstream_ws(ws: WebSocket) -> None:
@@ -199,8 +248,10 @@ async def agentstream_ws(ws: WebSocket) -> None:
                 session.on_start(ev.get("start", {}))
                 resolved = await _resolve_tenant_and_setup(session, settings, ev.get("start", {}))
                 if resolved is not None:
-                    executor, redis_client = resolved
+                    executor, redis_client, tenant_id, templates = resolved
                     session.set_tool_executor(executor)
+                    session.set_tenant_id(tenant_id)
+                    session.set_templates(templates)
                     logger.info("agentstream_tenant_resolved", stream_sid=session._stream_sid)
             elif etype == "media":
                 media = ev.get("media") or {}

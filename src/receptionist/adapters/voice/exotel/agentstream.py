@@ -62,6 +62,9 @@ class AgentStreamSession:
     def set_tenant_id(self, tenant_id: str) -> None:
         self._tenant_id = tenant_id
 
+    def set_templates(self, templates: ResponseTemplateCache | None) -> None:
+        self._pipeline.set_templates(templates)
+
     def on_start(self, start: dict[str, object]) -> None:
         self._stream_sid = str(start.get("stream_sid") or start.get("streamSid") or "")
         media_format = start.get("media_format") or start.get("mediaFormat") or {}
