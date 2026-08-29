@@ -1,4 +1,6 @@
 """ElevenLabs TTS adapter (doc §21): high quality, low-latency Flash tier."""
+from collections.abc import AsyncIterator
+
 import httpx
 
 from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
@@ -8,9 +10,12 @@ from receptionist.ports.canonical import (
     ProviderUnavailableError,
     RateLimitedError,
     SynthesizedAudio,
+    TextStream,
+    TransportCapabilities,
     UnauthorizedError,
     VoiceSpec,
 )
+from receptionist.ports.tts import materialize_tts_stream
 
 _BASE = "https://api.elevenlabs.io/v1"
 
@@ -59,3 +64,13 @@ class ElevenLabsAdapter:
         self._breaker.on_success()
 
         return SynthesizedAudio(audio=response.content, format="mp3")
+
+    def synthesize_stream(
+        self, text: TextStream, voice: VoiceSpec
+    ) -> AsyncIterator[SynthesizedAudio]:
+        # Flash v2.5 supports streaming (verify) — batch fallback until a native stream is proven.
+        return materialize_tts_stream(self.synthesize, text, voice)
+
+    @property
+    def capabilities(self) -> TransportCapabilities:
+        return TransportCapabilities(streaming_tts=False)

@@ -137,6 +137,20 @@ class SynthesizedAudio:
     format: str
 
 
+@dataclass(frozen=True)
+class TransportCapabilities:
+    """Declared transport capabilities of a provider adapter (streaming / persistence).
+
+    Capability is *declared* by the adapter and treated as absent unless proven; prewarm and
+    orchestration derive behavior from it rather than assuming streaming or persistent sessions.
+    """
+
+    streaming_stt: bool = False
+    streaming_tts: bool = False
+    streaming_llm: bool = False
+    persistent_llm: bool = False
+
+
 # --- Telephony (doc §18) ---
 
 @dataclass(frozen=True)

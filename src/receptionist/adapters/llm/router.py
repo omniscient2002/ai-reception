@@ -3,10 +3,12 @@ interchangeably. Retries retryable provider errors (503/timeout/rate-limit)
 with backoff, then fails over to the fallback; permanent errors propagate so we
 never mask an auth/misconfig problem."""
 import asyncio
+from collections.abc import AsyncIterator
 
 import structlog
 
 from receptionist.ports.canonical import (
+    LLMStreamEvent,
     LLMTurnRequest,
     LLMTurnResult,
     ProviderError,
@@ -53,3 +55,7 @@ class LlmRouter:
         if last is None:
             raise ProviderUnavailableError("llm primary failed")
         raise last
+
+    def stream_turn(self, req: LLMTurnRequest) -> AsyncIterator[LLMStreamEvent]:
+        # Stream from the primary (mid-stream failover to the fallback is a later refinement).
+        return self._primary.stream_turn(req)

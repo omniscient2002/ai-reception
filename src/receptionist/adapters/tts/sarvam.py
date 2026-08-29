@@ -1,5 +1,6 @@
 """Sarvam TTS adapter (doc §21): Bulbul voices, India residency."""
 import base64
+from collections.abc import AsyncIterator
 
 import httpx
 
@@ -10,9 +11,12 @@ from receptionist.ports.canonical import (
     ProviderUnavailableError,
     RateLimitedError,
     SynthesizedAudio,
+    TextStream,
+    TransportCapabilities,
     UnauthorizedError,
     VoiceSpec,
 )
+from receptionist.ports.tts import materialize_tts_stream
 
 _BASE = "https://api.sarvam.ai/text-to-speech"
 
@@ -69,3 +73,13 @@ class SarvamTTSAdapter:
         if not audios:
             raise InvalidResponseError("sarvam tts returned no audio")
         return SynthesizedAudio(audio=base64.b64decode(audios[0]), format="wav")
+
+    def synthesize_stream(
+        self, text: TextStream, voice: VoiceSpec
+    ) -> AsyncIterator[SynthesizedAudio]:
+        # Streaming endpoint UNVERIFIED — batch fallback until a native stream is proven.
+        return materialize_tts_stream(self.synthesize, text, voice)
+
+    @property
+    def capabilities(self) -> TransportCapabilities:
+        return TransportCapabilities(streaming_tts=False)

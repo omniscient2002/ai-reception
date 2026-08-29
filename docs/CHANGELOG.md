@@ -5,6 +5,23 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Phase 10: streaming ports + adapters (latency foundation)
+
+- Extended `ports/stt.py` (`transcribe_stream` + `materialize_stt_stream` batch fallback) and
+  `ports/tts.py` (`synthesize_stream` + `materialize_tts_stream` batch fallback); completed the
+  LLM streaming contract by adding `stream_turn` (delegating to `materialize_stream`) to
+  `OpenAIAdapter`, `GeminiAdapter`, and `LlmRouter`. Added `TransportCapabilities`
+  (`ports/canonical.py`) with adapter-declared `capabilities`, and a sentence chunker
+  (`conversation/chunker.py`: `split_sentences` + streaming `sentence_chunk_stream`, English +
+  Hindi `।`/`|` boundaries). **Why →** this is the streaming foundation the sub-500ms plan
+  (Phases 11–13) builds on: every adapter now satisfies the streaming contract behind the same
+  port, with batch as the capability-detected fallback (native Sarvam/Deepgram/ElevenLabs
+  streaming UNVERIFIED). **Evidence →** `tests/unit/test_streaming.py` (10 tests: chunker, batch
+  fallbacks, adapter stream methods, declared capabilities). **Result →** full suite 655 passed;
+  `ruff` clean; `mypy --strict src` down from 7 → 4 errors (fixed the 3 `composition.py`
+  `LLMProvider` return-value errors; remaining 4 are pre-existing `boto3` missing-stub errors in
+  `s3.py`/`ses.py`, unrelated).
+
 ## 2026-08-29 — Phase 9: frontoffice → spine strangler-fig composition
 
 - Added `spine/composition.py` (`build_booking_service`) and `frontoffice/composition.py`

@@ -1,16 +1,21 @@
 """Sarvam STT adapter (doc §20): India-first, strong Hindi/Hinglish."""
+from collections.abc import AsyncIterator
+
 import httpx
 
 from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
 from receptionist.ports.canonical import (
+    AudioChunk,
     InvalidResponseError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
     TranscribeConfig,
     Transcript,
+    TransportCapabilities,
     UnauthorizedError,
 )
+from receptionist.ports.stt import materialize_stt_stream
 
 _BASE = "https://api.sarvam.ai/speech-to-text"
 
@@ -60,3 +65,13 @@ class SarvamSTTAdapter:
 
         data = response.json()
         return Transcript(text=str(data.get("transcript", "")), is_final=True, language=language)
+
+    def transcribe_stream(
+        self, audio: AsyncIterator[AudioChunk], cfg: TranscribeConfig
+    ) -> AsyncIterator[Transcript]:
+        # Streaming endpoint UNVERIFIED — batch fallback until a native stream is proven.
+        return materialize_stt_stream(self.transcribe, audio, cfg)
+
+    @property
+    def capabilities(self) -> TransportCapabilities:
+        return TransportCapabilities(streaming_stt=False)

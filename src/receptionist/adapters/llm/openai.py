@@ -1,11 +1,13 @@
 """OpenAI-compatible LLM adapter (doc §19). Primary fallback and the base for
 any OpenAI-compatible self-hosted endpoint (vLLM later)."""
 import time
+from collections.abc import AsyncIterator
 
 import httpx
 
 from receptionist.ports.canonical import (
     InvalidResponseError,
+    LLMStreamEvent,
     LLMToolCall,
     LLMTurnRequest,
     LLMTurnResult,
@@ -13,8 +15,10 @@ from receptionist.ports.canonical import (
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
+    TransportCapabilities,
     UnauthorizedError,
 )
+from receptionist.ports.llm import materialize_stream
 
 _BASE = "https://api.openai.com/v1"
 
@@ -112,3 +116,11 @@ class OpenAIAdapter:
             reply_text=message.get("content"),
             tool_calls=tool_calls, usage=usage,
         )
+
+    def stream_turn(self, req: LLMTurnRequest) -> AsyncIterator[LLMStreamEvent]:
+        # Native SSE streaming UNVERIFIED — batch fallback until a native stream is proven.
+        return materialize_stream(self.complete_turn, req)
+
+    @property
+    def capabilities(self) -> TransportCapabilities:
+        return TransportCapabilities(streaming_llm=False)

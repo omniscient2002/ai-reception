@@ -6,12 +6,14 @@ responses back to canonical LLMToolCall.
 """
 import json
 import time
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
 
 from receptionist.ports.canonical import (
     InvalidResponseError,
+    LLMStreamEvent,
     LLMToolCall,
     LLMTurnRequest,
     LLMTurnResult,
@@ -19,8 +21,10 @@ from receptionist.ports.canonical import (
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
+    TransportCapabilities,
     UnauthorizedError,
 )
+from receptionist.ports.llm import materialize_stream
 
 _BASE = "https://generativelanguage.googleapis.com/v1beta"
 
@@ -130,3 +134,11 @@ class GeminiAdapter:
             reply_text="\n".join(reply_parts) if reply_parts else None,
             tool_calls=tool_calls, usage=usage,
         )
+
+    def stream_turn(self, req: LLMTurnRequest) -> AsyncIterator[LLMStreamEvent]:
+        # Native streaming UNVERIFIED — batch fallback until a native stream is proven.
+        return materialize_stream(self.complete_turn, req)
+
+    @property
+    def capabilities(self) -> TransportCapabilities:
+        return TransportCapabilities(streaming_llm=False)

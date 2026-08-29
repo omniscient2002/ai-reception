@@ -1,16 +1,21 @@
 """Deepgram STT adapter (doc §20). One-shot listen over the REST API."""
+from collections.abc import AsyncIterator
+
 import httpx
 
 from receptionist.infrastructure.http import CircuitBreaker, get_shared_client
 from receptionist.ports.canonical import (
+    AudioChunk,
     InvalidResponseError,
     ProviderTimeoutError,
     ProviderUnavailableError,
     RateLimitedError,
     TranscribeConfig,
     Transcript,
+    TransportCapabilities,
     UnauthorizedError,
 )
+from receptionist.ports.stt import materialize_stt_stream
 
 _BASE = "https://api.deepgram.com/v1"
 
@@ -64,3 +69,13 @@ class DeepgramAdapter:
         alternatives = (channels[0].get("alternatives") or []) if channels else []
         text = alternatives[0].get("transcript", "") if alternatives else ""
         return Transcript(text=text, is_final=True, language=cfg.languages[0] if cfg.languages else None)
+
+    def transcribe_stream(
+        self, audio: AsyncIterator[AudioChunk], cfg: TranscribeConfig
+    ) -> AsyncIterator[Transcript]:
+        # Native streaming WS is UNVERIFIED — batch fallback until proven.
+        return materialize_stt_stream(self.transcribe, audio, cfg)
+
+    @property
+    def capabilities(self) -> TransportCapabilities:
+        return TransportCapabilities(streaming_stt=False)
