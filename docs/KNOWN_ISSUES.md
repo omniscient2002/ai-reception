@@ -2,14 +2,18 @@
 
 Each item: **severity · status · evidence**.
 
-## Latency (HIGH · TODO)
+## Latency (HIGH · PARTIAL)
 
 - The voice pipeline is **non-streaming and sequential** (one-shot STT → LLM → TTS). Measured
   per-turn ~5–30 s; the LLM is the dominant cost.
+- **Streaming STT (Priority #1) is now implemented** (`conversation/stt_stream.py` +
+  `deepgram_streaming.py` finalize-driven + `AgentStreamSession`): audio streams during speech and
+  finalizes at end-of-turn instead of retranscribing the buffer. **UNVERIFIED** against a live
+  Deepgram key — no real STT-latency/FMR numbers measured yet (see `CHANGELOG.md`).
 - Primary LLM `deep-deepseek-v4-pro` is a **reasoning model** (`reasoning_content`) — one turn
   logged `llm_retry … openai timed out` then 27 s `check_availability` latency.
-- Fix path (design exists in `docs/architecture/02-call-lifecycle-realtime.md`): streaming STT
-  (VAD endpointing), streaming LLM, streaming/sentence-chunked TTS, non-reasoning flash model.
+- Fix path (design exists in `docs/architecture/02-call-lifecycle-realtime.md`): streaming LLM,
+  streaming/sentence-chunked TTS, non-reasoning flash model.
   Detailed implementation plan: `docs/features/latency-streaming-pipeline.md`.
 
 ## Model choice (HIGH · TODO)

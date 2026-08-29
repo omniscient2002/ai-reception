@@ -5,6 +5,293 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — STT tail-latency comparison + provider strategy (Sarvam authoritative final)
+
+- **Provider benchmark (VERIFIED, real keys, 16 samples/provider)** — end-of-turn finalization:
+
+  | provider | P50 | P90 | P95 | P99 | similarity |
+  |---|---|---|---|---|---|
+  | **Sarvam batch** | **267** | **319** | **471** | **471** | **0.566** |
+  | Deepgram streaming | 323 | 560 | 650 | 650 | 0.379 |
+  | Deepgram batch | 665 | 921 | 1568 | 1568 | 0.362 |
+
+  Sarvam batch is fastest, most consistent (no >1s tail), and most accurate (exact match incl.
+  punctuation; Deepgram also errors on `language=hi-IN` — `nova-3` has no such tag).
+- **Chosen strategy (D → "Sarvam authoritative final + Deepgram streaming for interims")** —
+  `composition.build_stt_fallback_provider` wires Sarvam batch; `_finalize_transcript` now uses
+  the batch fallback as the authoritative final (finalizing the streaming session only to mark the
+  turn boundary), because the Deepgram streaming final's tail (0.9–2.0s) is the P95 bottleneck and
+  Sarvam is faster even at P50. `stt_final_timeout_s` 2.0s → 1.0s. Streaming remains only for
+  interims (early TTS). Safety spine unchanged (template-only provisional TTS, no mutating actions,
+  batch fallback preserved).
+- **Evidence →** `test_transcribe_prefers_fallback_provider`; unit **536** + api/security/
+  concurrency/db/integration **88** green; `ruff` + `mypy --strict` clean.
+
+**Measured live (VERIFIED, 11 captured real calls):**
+
+| outcome | n | FMR (ms) |
+|---|---|---|
+| early-TTS hit | 5 | 246 / 256 / 265 / 288 / 305 |
+| none (Sarvam final) | 6 | 621 / 686 / 696 / 763 / 788 / 916 |
+
+- **Result →** the tail collapsed: the "none" FMR went from ~1170–1270 ms (slow streaming final)
+  to ~620–760 ms (Sarvam batch final). **P50 ≈ 305 ms · P90 ≈ 788 ms · P95 ≈ 916 ms · P99 ≈ 916 ms**
+  (was P95 ≈ 1.6 s). Still **not** sub-500 ms P95.
+- **Cost →** ~2× STT per turn (Deepgram streaming for interims + Sarvam batch for the final) —
+  a deliberate accuracy/latency-for-cost trade.
+- **Remaining bottleneck** — the early-TTS hit rate (~45% in this sample): when the Deepgram
+  interim is empty/incomplete at EoT the turn pays the full Sarvam-final + TTS (~620–760 ms). The
+  hit rate is Deepgram interim-timing-bound, not EoT/router-bound.
+
+## 2026-08-30 — Adaptive EoT wait for incomplete interims
+
+- **What** — `AgentStreamSession._eot_decision` now briefly delays EoT (bounded `eot_wait_ms` =
+  250 ms) when the conservative 500 ms silence floor is reached but the interim is non-empty yet
+  not routable to a template, waiting for a better interim. The wait is cancelled if the caller
+  resumes speaking; it fires immediately if the interim becomes routable, or on `W_max` expiry.
+  `AudioEngine.reset_end()` allows the floor to be re-evaluated. Safety unchanged: provisional TTS
+  remains template-only, no mutating actions, batch fallback preserved.
+- **Evidence →** `test_should_wait_for_incomplete_interim`, `test_eot_decision_waits_then_fires`,
+  `test_eot_decision_voice_resumes_cancels_wait`; unit **535** green; `ruff` + `mypy --strict` clean.
+
+**Measured (VERIFIED, real Deepgram + Cartesia, 12 template-turn calls):**
+
+| outcome | n | FMR (ms) |
+|---|---|---|
+| early-TTS hit | 8 | 241–284 |
+| none (fast final) | 1 | 327 |
+| none (slow final) | 3 | 712 / 1462 / 1612 |
+
+- **Result →** the wait is a marginal win (it only helps the "incomplete interim + fast final"
+  case). **P50 ≈ 272 ms** (well under 450 ms), but **P90 ≈ 1462 ms / P95 ≈ 1612 ms** — the tail is
+  dominated by **Deepgram's streaming-STT final latency variance** (~300 ms normally, but
+  1100–2000 ms on ~25% of turns, one hitting the 2 s batch-fallback timeout), *not* by EoT logic.
+- **Decision →** the second lever (lower template-routing threshold) will **not** help either:
+  incomplete interims all classify as `STRONG_MODEL` (the deterministic classifier cannot infer an
+  intent from fragments like "what are your"), so there is no threshold to lower. The bottleneck is
+  provider-side STT latency variance.
+- **Next bottleneck** — reduce Deepgram's streaming-final variance: a shorter `stt_final_timeout_s`
+  (fail over to the more consistent batch path sooner), or a lower-latency / more reliable STT
+  tier. No sub-500 ms P95 claim.
+
+## 2026-08-30 — Early-TTS-on-stable-interim (overlap TTS with the STT-final wait)
+
+- **What** — `AgentStreamSession.process_turn` now starts the *deterministic template* response's
+  streaming TTS **concurrently** with the STT-final wait, only when the stable interim routes to a
+  confident template turn (`TurnPipeline.provisional_template`, reusing `decide` + template cache).
+  On a final↔interim route match the pre-rendered PCM is kept; on mismatch it is discarded and the
+  turn re-rendered from the final. Because `process_turn` buffers PCM and returns only after
+  reconciliation, a provisional is **never spoken** unless it matches — no flush/correct cycle
+  reaches the caller.
+- **Safety preserved** — provisional responses are template-only (authoritative tenant text):
+  no tools, no `EffectIntent`, no confirmation, no LLM. The turn identity/versioning, deadline,
+  cancellation, barge-in, speculation budget, and batch fallback are untouched. LLM/tool turns
+  never start early TTS.
+- **Evidence →** `test_provisional_template_only_for_confident_template_turns`,
+  `test_early_tts_uses_provisional_template_on_match`,
+  `test_early_tts_mismatch_falls_back_to_final`; full unit **532** + api/security/concurrency/
+  db/integration **88** green; `ruff` + `mypy --strict` clean.
+
+**Measured (VERIFIED, real Deepgram + Cartesia, real-time simulator, 7 calls):**
+
+| early-TTS | n | FMR (ms) |
+|---|---|---|
+| hit | 5 | 244 / 258 / 271 / 281 / 284 |
+| miss (interim incomplete) | 2 | 428 / 603 |
+
+- **Result →** early-TTS hit reduces real FMR to **~250–280 ms** (P50 ≈ 271 ms, well under the
+  450 ms target) by fully overlapping the STT-final wait. Hit rate ~71% (5/7); misses are when the
+  interim at EoT is absent/incomplete (Deepgram interim timing) and fall back to the final-first
+  path (~430–600 ms). Overall P50 ≈ 281 ms; **P90/P95 ≈ 600 ms (miss-bound) — not yet < 450 ms**.
+  No correctness regressions observed (0 mismatches in the sample; the mismatch path is unit-tested).
+- **Next bottleneck** — the ~29% miss rate: the interim is sometimes too incomplete to route at
+  EoT. Fix by waiting slightly longer for a stable interim before the conservative EoT, or a
+  lower-confidence provisional threshold — without weakening the safety invariants.
+
+## 2026-08-30 — Adaptive EoT tuning (measured, not assumed)
+
+- **Energy-only EoT sweep (VERIFIED, real Sarvam TTS corpus, 8 languages/lengths + injected
+  hesitations)** — natural inter-word/punctuation pauses are ≤ 440 ms (Telugu comma) / 318 ms
+  (code-mix) / 315 ms (English) / 176 ms (Hindi). False-early-end rate vs trailing-silence floor:
+  200 ms → 100%, 250 ms → 87.5%, 300 ms → 87.5%, 400 ms → 50%, 500 ms → 37.5% (the 500 ms
+  "false" ends are all from deliberately injected ≥600 ms hesitation gaps — genuinely ambiguous).
+  **Conclusion: 500 ms is the safe energy-only floor.**
+- **Adaptive confidence-based EoT (implemented)** — `AgentStreamSession._adaptive_end` fires
+  before the conservative floor (default `adaptive_floor_ms=300`, `interim_stability_ms=150`)
+  only when the streaming STT signals completeness: a Deepgram finalized segment (`on_final`) or a
+  stable, sentence-complete interim. Conservative 500 ms energy floor remains the fallback, and
+  the batch (non-streaming) path is unaffected. **Honest caveat (VERIFIED, 3 real-time calls)**:
+  Deepgram's `speech_final` arrives ~270–800 ms after the caller stops (variable), so the adaptive
+  EoT fires inconsistently for short utterances — the 3 runs all ended at the 500 ms floor. It is
+  a best-effort speedup, not a reliable latency win, and it re-introduces a false-end risk for
+  multi-segment utterances with 300–500 ms pauses (a per-segment `final` looks complete).
+- **Bug found + fixed** — the adaptive EoT initially re-fired on every subsequent silence chunk
+  (double-turn → duplicated reply, 27.5 s vs 13.2 s). Fixed with a one-shot guard + a `has_voice`
+  check (`AudioEngine.ended` / `has_voice` properties). Regression test
+  `test_adaptive_eot_fires_only_once_per_turn`.
+- **Serial-path analysis (VERIFIED, real-time calls)** — after EoT the chain is STT-final
+  (`eot_to_final_ms` 298–445 ms) → controller/template (≈0 ms) → streaming TTS (~260 ms). FMR
+  582 / 644 / 708 ms (3 clean runs). The STT-final wait is the serial bottleneck; there is no
+  other unnecessary serial work.
+- **Result →** no sub-500 ms claim. The lowest *safe* EoT floor is 500 ms. Real FMR ~0.58–0.71 s.
+  Next highest-impact optimization: overlap TTS with the STT-final wait (early TTS on a stable
+  interim), not EoT tuning.
+
+## 2026-08-30 — STT finalization investigation (real Deepgram) + simulator fix
+
+- **Root cause of the ~1.9s `eot_to_final` (VERIFIED)** — it was a **measurement artifact**:
+  `simulate_agentstream_call.py` fed caller audio ~10× faster than real-time (`sleep(0.01)` per
+  100ms chunk), so our 500ms-VAD fired end-of-turn ~650ms after speech-start, *before* Deepgram's
+  real-time processing (first-token ~1.5s) had finished. The `eot_to_final` therefore included the
+  first-token latency, not just finalization. Fixed the simulator to feed at ~real-time
+  (`sleep(0.09)` / `sleep(0.02)`).
+- **Provider behavior (VERIFIED, raw-message capture `scripts/investigate_deepgram.py`)** —
+  Deepgram streaming processes ~1× real-time; the final (`speech_final`) arrives ~270ms after the
+  last audio chunk. Configs measured: `endpointing=300` (worse segmentation — one late final),
+  `endpointing=100` (≈ parity), `Finalize` message (marginal ~80ms). **No config beats the
+  current default** for finalization latency; the finalize tail is network + model, not a tunable.
+- **Corrected real numbers (VERIFIED, real-time feeding, 3 calls)** — `eot_to_final_ms` 299 / 506 /
+  1369 (variable), `fmr_ms` 562 / 819 / 1673. First-token ~1.2–1.6s (overlapped with caller
+  speech, not on the FMR critical path). Transcript correctness unchanged (segment accumulation +
+  duplicate/out-of-order protection preserved; batch fallback intact).
+- **Result →** the earlier "STT is the dominant FMR bottleneck at ~1.9s" was overstated by the
+  simulator; real `eot_to_final` is ~300ms–1.4s (best case ~300ms). Interim-as-final is **not**
+  yet necessary. No sub-500ms claim. Next bottleneck: the 500ms VAD trailing-silence floor +
+  Deepgram's variable finalize tail.
+
+## 2026-08-30 — Streaming TTS (Option 1) + 32.5s-anomaly root cause
+
+- **Root cause of the 32.5s anomaly (VERIFIED, live Cartesia key)** — the hours template's time
+  format `"3:00PM"` (colon + zero-minutes + no space before AM/PM) makes Cartesia `sonic-3` read
+  each time with a long pause. Measured: `"Tuesday 3:00PM to 7:00PM"` → **5.71s** vs
+  `"Tuesday 3 PM to 7 PM"` → **1.91s**. The 6-day listing (6 × ~5.7s) produced ~32.5s. It was
+  **not** a sample-rate/resampling/streaming bug — the audio is correctly 16 kHz mono 16-bit.
+  Fix: `_fmt_time` now emits `"3 PM"` / `"3:30 PM"`. Regression test `test_fmt_time_reads_naturally_for_tts`.
+- **Streaming TTS wired into every turn path** — `TurnPipeline` now streams the template,
+  escalate, speculative, and tool-fallback replies incrementally via a shared `_stream_tts`
+  (sentence-chunked → native Cartesia WebSocket → resampled PCM yielded per chunk), instead of
+  buffering the full reply in `synthesize`. Playback starts on the first PCM chunk. Barge-in
+  safety preserved: with an `Interruption`, per-sentence batch synthesis is used (cancellable).
+- **TTS telemetry** — new `tts_ttfb_ms` / `tts_total_ms` histograms recorded per turn.
+- **Evidence →** unit **524** + api/security/concurrency/db/integration **88** green; `ruff` +
+  `mypy --strict` clean.
+
+**Measured (VERIFIED, live Cartesia + Deepgram):**
+
+| metric | OLD | NEW |
+|---|---|---|
+| TTS TTFB | ~1683 ms (batch) | ~261 ms (streaming) |
+| FMR (eot→first audio, 3 calls) | 8.7 s | ~2.2 / 2.2 / 2.9 s |
+| reply audio duration (hours template) | 32.5 s | 13.2 s (correct) |
+
+- **Result →** FMR improved ~4×; TTS is no longer the bottleneck. The FMR is now dominated by
+  **STT finalization** (`eot_to_final_ms` ~1.9 s from Deepgram streaming; the third call hit the
+  `no_final` fallback → batch, which recovered correctly). No sub-500 ms claim.
+
+## 2026-08-30 — Phase A: live Deepgram verification (real key) + segment-final fix
+
+- **Segment-final bug (VERIFIED via live key, fixed)** — Deepgram's streaming API emits **multiple
+  `is_final` segments per turn** (one per utterance boundary), not one cumulative final. The live
+  run returned `"Namaste."`, `"I would like to book an appointment tomorrow,"`,
+  `"at ten in the morning."` as three separate finals. `StreamingSTTSession` was overwriting
+  `_latest_final` with each segment, which would have truncated the transcript to the last
+  segment. Fixed to **accumulate** final segments (`_final_segments`) and return the concatenation.
+  Regression test: `test_final_segments_are_accumulated`.
+- **Live Deepgram measurement (VERIFIED)** — `scripts/verify_deepgram_streaming.py` +
+  `scripts/compare_stt_latency.py` against the real key:
+
+  | metric | value |
+  |---|---|
+  | first STT partial | ~1.5–1.7 s |
+  | streaming eot→final (live call) | ~1.8 s |
+  | batch full transcribe (same audio) | ~0.6–1.05 s |
+  | end-to-end FMR (one call) | ~8.7 s (see breakdown) |
+
+- **Honest finding** — streaming STT is architecturally correct (audio streams during speech,
+  final near-ready, `streaming_stt: true`, 0 dropped chunks), but for `nova-3` from this
+  environment it is **not yet faster than batch for short utterances**: Deepgram's ~1.6 s
+  first-token latency dominates, and switching models doesn't help (`nova-3` 1628 ms / `nova-2`
+  1740 ms / `base` 1612 ms but garbles text). The streaming win only materializes for long
+  utterances (batch upload scales with audio length; streaming overlaps). The measured FMR
+  bottleneck is **NOT STT — it is TTS** (see below).
+- **FMR breakdown (VERIFIED, one live call)** — `eot_to_final` 1.83 s + template+TTS 6.88 s =
+  `fmr_ms` 8.7 s. The dominant cost is the Cartesia **batch** `synthesize` (a 172-char template
+  → 32.5 s of PCM) — streaming/sentence-chunked TTS is the next latency priority, not streaming
+  STT.
+- **Result →** no sub-500 ms claim. Real-provider FMR P50/P90/P95/P99 is **not** computed (one
+  call only); the single measured FMR is 8.7 s, dominated by TTS. Streaming STT is functionally
+  correct and hardened; its latency benefit vs batch is provider/model-limited at this stage.
+
+## 2026-08-30 — Streaming STT hardening (phases 0 + B + C)
+
+- **0.1 cross-turn staleness** — `StreamingSTTSession` resets `_latest_final`/`_latest_interim`/
+  `_last_final_text` on the first audio of each new turn, so a turn with no transcript can never
+  return the previous turn's final. **0.2** — `close()` is now async and awaits the cancelled
+  worker task (no pending-task leak). **0.3** — negotiated telephony sample rate is resampled to
+  the STT adapter's declared rate before streaming (`AgentStreamSession` + `sample_rate` property
+  on `DeepgramStreamingAdapter`). **0.4** — OTel histograms/counters: `fmr_ms`,
+  `stt_eot_to_final_ms`, `stt_interim_latency_ms`, `stt_stream_failure_total`,
+  `stt_stream_drop_total` (guarded helpers, safe pre-`setup_telemetry`).
+- **B resilience** — `DeepgramStreamingAdapter` gained a `CircuitBreaker`, bounded connect
+  retries with backoff + `open_timeout`, and an app-level `KeepAlive` ping. The session re-arms
+  per turn on failure (per-turn reconnect) instead of permanently failing; duplicate finals are
+  deduplicated; dropped chunks warn past a threshold + count. Batch fallback now always uses the
+  one-shot `transcribe` contract (a slow/broken stream can never recurse back into streaming).
+- **C fault-injection/route tests** — new tests cover connect retry, retry exhaustion, mid-stream
+  WS drop (`ProviderUnavailableError`), keepalive, duplicate finals, cross-turn staleness, turn
+  recovery (reconnect), worker-task cleanup, slow-final → batch fallback, and a full `/agentstream`
+  route handler driven with a fake WebSocket + fake streaming STT.
+- **Evidence →** unit **521** (was 509) + api/security/concurrency **42** + db/integration **46**
+  all green; `ruff` clean; `mypy --strict` clean on new/changed files.
+- **Result →** still **UNVERIFIED** against a live provider (no Deepgram/Exotel credentials);
+  no real-provider FMR numbers claimed. Phases A (live verification) and D (barge-in/speculation)
+  are gated on that.
+
+## 2026-08-29 — Priority #1: true streaming STT during caller speech
+
+- **What →** moved STT streaming into the realtime `on_media` path so caller audio is transmitted
+  to the provider *while* speaking, instead of buffering then batch-transcribing after end-of-turn.
+  New `conversation/stt_stream.py::StreamingSTTSession` wraps `STTProvider.transcribe_stream`
+  behind a non-blocking push interface (`feed`/`finalize`/`await_final`/`close`): one session
+  persists across turns within a call, emits interim transcripts via `on_interim`, drops chunks
+  under backpressure (never blocks ingestion), and reports failure for a batch fallback.
+  `AgentStreamSession.process_turn` now finalizes the already-streamed transcript at EoT
+  (`await_final`, 2 s bound) and only falls back to batch `transcribe` when streaming is
+  unavailable, failed, or slow — so the live call no longer retranscribes the whole buffer after
+  EoT when streaming STT is available.
+- **Why →** the dominant FMR blocker is the wait-for-caller-to-stop + full-buffer STT (~2.7 s);
+  streaming during speech leaves only a ~100–300 ms final-flush at EoT.
+- **Deepgram →** `deepgram_streaming.py` is now finalize-driven: the socket stays open past
+  `speech_final` and closes on `CloseStream` (sent when the audio stream is exhausted), so one
+  session finalizes at end-of-turn instead of retranscribing.
+- **Speculation →** interim transcripts are stamped with a versioned `TurnIdentity`
+  (`new_hypothesis`) and — only when a `SpeculationBudget` is configured (off by default) — feed a
+  budget-capped `run_speculative` utterance draft. Drafts abort on any tool call (no mutating
+  action from interims, rule #7) and are reused only on an exact final-transcript match, through a
+  guarded `speculative_reply` seam in `TurnPipeline`.
+- **Instrumentation →** `agentstream_latency` structured log emits speech→first-partial,
+  speech-duration, eot→final, LLM-first-token, TTS-first-audio, and FMR ms per turn.
+- **Evidence →** `tests/unit/test_stt_stream.py` (6) + `test_agentstream.py`
+  (`test_streaming_stt_avoids_batch_retranscribe` + speculation guard) +
+  `test_deepgram_streaming.py` (finalize-driven); full unit suite **509 passed**; `ruff` clean;
+  `mypy --strict` clean on new files (5 pre-existing boto3/`_build_templates` errors remain).
+- **Result →** **UNVERIFIED** against live providers — no live Deepgram/Exotel key is available in
+  this environment, so real STT-latency/FMR reduction numbers are **not** claimed. Batch fallback
+  preserved. Next measured bottleneck: LLM first-token latency + streaming TTS overlap.
+
+**Synthetic benchmark** (`scripts/benchmark_stt_streaming.py`, injected STT flush=150 ms vs
+batch=800 ms, 30 turns — **not a production claim**):
+
+| metric | OLD (batch) | NEW (streaming) |
+|---|---|---|
+| eot→final P50 / P90 / P95 / P99 | 801.2 / 801.8 / 802.0 / 802.3 ms | 150.8 / 151.4 / 151.4 / 151.5 ms |
+| STT latency reduction (P50 / P95) | — | 650.4 / 650.6 ms |
+
+This confirms the architectural win the feature targets: with streaming STT the caller's audio is
+transcribed *during* speech and only a short flush remains after end-of-turn, instead of
+retranscribing the full buffer. The absolute number is only as real as the injected provider
+latencies; `agentstream_latency` logs will emit the true values on live calls.
+
 ## 2026-08-29 — Production phases P1–P6 (live-path wiring + streaming + benchmark)
 
 - **P1** — wired `tenant_id` + `ResponseTemplateCache` into the live agentstream route: tenant

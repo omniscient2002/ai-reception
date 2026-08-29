@@ -18,7 +18,7 @@ from sqlalchemy import select
 
 from receptionist.adapters.voice.exotel.agentstream import AgentStreamSession
 from receptionist.api.deps import redis_dependency, rls_uow_factory, session_factory
-from receptionist.composition import build_agent, build_stt_provider, build_tts_provider
+from receptionist.composition import build_agent, build_stt_fallback_provider, build_stt_provider, build_tts_provider
 from receptionist.config import Settings, get_settings
 from receptionist.conversation.templates import build_business_templates
 from receptionist.conversation.tools.router import execute_tool as execute_tool_router
@@ -163,8 +163,14 @@ _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday",
 
 
 def _fmt_time(t: Any) -> str:
+    """Format a time for TTS. A space before AM/PM and no ``:00`` minutes keeps
+    Cartesia reading it naturally — ``"3:00PM"`` reads as ~5.7s of slow speech,
+    whereas ``"3 PM"`` reads as ~0.7s."""
     hour12 = t.hour % 12 or 12
-    return f"{hour12}:{t.minute:02d}{'AM' if t.hour < 12 else 'PM'}"
+    suffix = "AM" if t.hour < 12 else "PM"
+    if t.minute == 0:
+        return f"{hour12} {suffix}"
+    return f"{hour12}:{t.minute:02d} {suffix}"
 
 
 def _build_templates(*, tenant_id: str, business: Business | None, hours: list[BusinessHour]) -> Any:
@@ -204,6 +210,7 @@ async def agentstream_ws(ws: WebSocket) -> None:
     await ws.accept()
     agent = build_agent(settings)
     stt = build_stt_provider(settings)
+    fallback_stt = build_stt_fallback_provider(settings)
     tts = build_tts_provider(settings)
     if agent is None or stt is None or tts is None:
         await ws.close(code=1011, reason="agent not configured")
@@ -213,6 +220,7 @@ async def agentstream_ws(ws: WebSocket) -> None:
         agent=agent,
         stt=stt,
         tts=tts,
+        fallback_stt=fallback_stt,
         policy=_build_policy(settings),
         language=settings.livekit_language,
         sample_rate=16000,
@@ -278,5 +286,6 @@ async def agentstream_ws(ws: WebSocket) -> None:
     finally:
         if worker is not None:
             worker.cancel()
+        await session.close()
         if redis_client is not None:
             await redis_client.close()

@@ -11,10 +11,12 @@ existing STT→LLM→TTS behavior.
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
+from receptionist import telemetry
 from receptionist.adapters.tts.streaming import StreamingTTSAdapter
 from receptionist.adapters.voice.livekit._audio import resample_pcm16, wav_to_pcm
 from receptionist.conversation.agent import (
@@ -31,7 +33,7 @@ from receptionist.conversation.latency_controller import ControllerDecision, dec
 from receptionist.conversation.speculation import SpeculationBudget, run_speculative
 from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.logging import get_logger
-from receptionist.ports.canonical import VoiceSpec
+from receptionist.ports.canonical import TextStream, VoiceSpec
 from receptionist.ports.tts import TTSProvider
 
 logger = get_logger()
@@ -90,6 +92,18 @@ class TurnPipeline:
     def set_execute_tool(self, execute_tool: ToolExecutor | None) -> None:
         """Set/clear the tool executor (wired after tenant resolution on the live path)."""
         self._execute_tool = execute_tool
+
+    def provisional_template(self, transcript: str, tenant_id: str | None) -> str | None:
+        """Return the deterministic template text for ``transcript`` — the *only*
+        response that is safe to speak provisionally before the STT final — or
+        ``None`` when the turn is not a confident template turn. Template text is
+        authoritative tenant data (no fabrication, no tools, no LLM), so it is
+        correct as long as the route is unchanged; the caller reconciles on the
+        final by comparing this text."""
+        decision = self._controller(transcript)
+        if decision.template_key is None or self._templates is None or tenant_id is None:
+            return None
+        return self._templates.get_text(tenant_id=tenant_id, key=decision.template_key)
 
     async def run(
         self,
@@ -180,21 +194,40 @@ class TurnPipeline:
         )
 
     async def synthesize(self, reply_text: str) -> bytes:
-        """Sentence-chunk the reply into streaming TTS and return resampled PCM.
+        """Sentence-chunk the reply into streaming TTS and return the full resampled PCM."""
+        pcm = bytearray()
+        async for chunk in self._synthesize_stream(reply_text):
+            pcm.extend(chunk)
+        return bytes(pcm)
 
-        With an ``Interruption`` the TTS is wrapped for per-sentence incremental output that
-        stops as soon as barge-in is signalled (partial PCM is returned to the caller).
-        """
+    async def _synthesize_stream(self, reply_text: str) -> AsyncIterator[bytes]:
+        """Stream a fully-known reply through sentence-chunked TTS, yielding PCM
+        chunks incrementally (playback starts on the first chunk)."""
+        async for chunk in self._stream_tts(sentence_chunk_stream(_once(reply_text))):
+            yield chunk
+
+    def _tts_for_turn(self) -> TTSProvider:
         tts: TTSProvider = self._tts
         if self._interruption is not None:
+            # Barge-in safety: with an Interruption, per-sentence batch synthesis
+            # is used so playback can stop between sentences.
             tts = StreamingTTSAdapter(self._tts, interruption=self._interruption)
-        pcm = bytearray()
-        async for audio in tts.synthesize_stream(
-            sentence_chunk_stream(_once(reply_text)),
-            VoiceSpec(language=self._language),
-        ):
-            pcm.extend(self._audio_to_pcm(audio))
-        return bytes(pcm)
+        return tts
+
+    async def _stream_tts(self, text: TextStream) -> AsyncIterator[bytes]:
+        """Feed a text stream into streaming TTS, yielding resampled PCM chunks and
+        recording TTS time-to-first-audio + total synthesis telemetry."""
+        tts = self._tts_for_turn()
+        started = time.monotonic()
+        first = True
+        async for audio in tts.synthesize_stream(text, VoiceSpec(language=self._language)):
+            chunk = self._audio_to_pcm(audio)
+            if first and chunk:
+                first = False
+                telemetry.record_tts_ttfb((time.monotonic() - started) * 1000.0)
+            if chunk:
+                yield chunk
+        telemetry.record_tts_total((time.monotonic() - started) * 1000.0)
 
     def _audio_to_pcm(self, audio: Any) -> bytes:
         if audio.format == "raw":
@@ -211,6 +244,8 @@ class TurnPipeline:
         history: list[dict[str, Any]],
         tenant_id: str | None = None,
         pending_results: list[ToolResultView] | None = None,
+        speculative_reply: str | None = None,
+        timings: dict[str, float] | None = None,
     ) -> AsyncIterator[tuple[bytes, TurnOutput | None]]:
         """Stream the reply: controller → template/LLM → sentence-chunked streaming TTS.
 
@@ -219,42 +254,51 @@ class TurnPipeline:
         sentence chunker into streaming TTS, so TTS starts on the first sentence while the LLM is
         still generating. A tool call mid-stream falls back to the batch tool loop (tool calls
         precede text in practice, so no partial audio has been spoken).
+
+        ``speculative_reply`` (optional) short-circuits the LLM with a server-vetted utterance
+        produced from an interim transcript — only on an exact match with the final transcript and
+        never for tool turns. ``timings`` (optional) records ``llm_first_token`` /
+        ``tts_first_audio`` monotonic milestones for latency instrumentation.
         """
         decision = self._controller(transcript)
 
         if decision.escalate:
-            pcm = await self.synthesize(HANDOFF_REPLY)
-            out = TurnOutput(HANDOFF_REPLY, list(history), decision.route.value, guarded=True)
-            if pcm:
+            async for pcm in self._synthesize_stream(HANDOFF_REPLY):
+                self._mark(timings, "tts_first_audio")
                 yield (pcm, None)
-            yield (b"", out)
+            yield (b"", TurnOutput(HANDOFF_REPLY, list(history), decision.route.value, guarded=True))
             return
 
         if decision.template_key is not None and self._templates is not None and tenant_id is not None:
             text = self._templates.get_text(tenant_id=tenant_id, key=decision.template_key)
             if text is not None:
-                pcm = await self.synthesize(text)
-                out = TurnOutput(text, list(history), decision.route.value, guarded=True, template_hit=True)
-                if pcm:
+                async for pcm in self._synthesize_stream(text):
+                    self._mark(timings, "tts_first_audio")
                     yield (pcm, None)
-                yield (b"", out)
+                yield (b"", TurnOutput(text, list(history), decision.route.value, guarded=True, template_hit=True))
                 return
 
-        tts: TTSProvider = self._tts
-        if self._interruption is not None:
-            tts = StreamingTTSAdapter(self._tts, interruption=self._interruption)
+        if speculative_reply:
+            new_history = list(history)
+            new_history.append({"role": "user", "content": transcript})
+            new_history.append({"role": "assistant", "content": speculative_reply})
+            async for pcm in self._synthesize_stream(speculative_reply):
+                self._mark(timings, "tts_first_audio")
+                yield (pcm, None)
+            yield (b"", TurnOutput(speculative_reply, new_history, decision.route.value, guarded=True))
+            return
 
         streamed: list[str] = []
         try:
-            async for audio in tts.synthesize_stream(
-                sentence_chunk_stream(self._llm_text_stream(transcript, list(history), streamed)),
-                VoiceSpec(language=self._language),
+            async for pcm in self._stream_tts(
+                sentence_chunk_stream(self._llm_text_stream(transcript, list(history), streamed, timings)),
             ):
-                yield (self._audio_to_pcm(audio), None)
+                self._mark(timings, "tts_first_audio")
+                yield (pcm, None)
         except _ToolCallDetected:
             output = await self._llm_turn(decision, transcript, history, pending_results or [])
-            pcm = await self.synthesize(output.reply_text)
-            if pcm:
+            async for pcm in self._synthesize_stream(output.reply_text):
+                self._mark(timings, "tts_first_audio")
                 yield (pcm, None)
             yield (b"", output)
             return
@@ -271,6 +315,7 @@ class TurnPipeline:
         transcript: str,
         history: list[dict[str, Any]],
         sink: list[str],
+        timings: dict[str, float] | None = None,
     ) -> AsyncIterator[str]:
         """Yield streamed LLM text deltas; raise ``_ToolCallDetected`` on a tool call."""
         async for ev in self._agent.stream_respond(
@@ -279,8 +324,14 @@ class TurnPipeline:
             if ev.tool_calls:
                 raise _ToolCallDetected(ev.tool_calls)
             if ev.delta:
+                self._mark(timings, "llm_first_token")
                 sink.append(ev.delta)
                 yield ev.delta
+
+    @staticmethod
+    def _mark(timings: dict[str, float] | None, key: str) -> None:
+        if timings is not None:
+            timings.setdefault(key, time.monotonic())
 
 
 class _ToolCallDetected(Exception):

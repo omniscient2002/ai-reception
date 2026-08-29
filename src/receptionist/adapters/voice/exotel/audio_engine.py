@@ -57,6 +57,16 @@ class AudioEngine:
     def has_audio(self) -> bool:
         return len(self._buffer) > 0
 
+    @property
+    def has_voice(self) -> bool:
+        """True once voice has been detected in the current turn."""
+        return self._had_voice
+
+    @property
+    def ended(self) -> bool:
+        """True once end-of-turn has been signalled for the current turn."""
+        return self._end_signaled
+
     def drain(self) -> bytes:
         """Return and clear the buffered PCM (the turn's audio)."""
         pcm = bytes(self._buffer)
@@ -85,6 +95,16 @@ class AudioEngine:
         """Reset turn-detection state (buffer is drained separately via :meth:`drain`)."""
         self._had_voice = False
         self._trailing_silence = 0
+        self._end_signaled = False
+
+    def mark_ended(self) -> None:
+        """Mark the current turn as ended (used by the caller when an *adaptive*
+        early end-of-turn fires before the conservative silence threshold)."""
+        self._end_signaled = True
+
+    def reset_end(self) -> None:
+        """Clear the end-of-turn signal so it can be re-evaluated (used by the
+        caller to briefly *delay* EoT while waiting for a better interim)."""
         self._end_signaled = False
 
     def _has_voice(self, payload: bytes) -> bool:

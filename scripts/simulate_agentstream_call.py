@@ -67,13 +67,15 @@ async def main(utterance: str = "What are your opening hours?") -> None:
                 "to": DEST, "from": CALLER,
             },
         }))
-        # 3. stream caller audio + trailing silence (content-based VAD triggers end-of-turn)
+        # 3. stream caller audio + trailing silence (content-based VAD triggers end-of-turn).
+        # Feed at ~real-time (a 100 ms chunk per ~90 ms) so latency measurements are not
+        # distorted by sending audio faster than the caller could have spoken it.
         for i in range(0, len(caller_pcm), 3200):
             await ws.send(json.dumps({"event": "media", "media": {"payload": base64.b64encode(caller_pcm[i:i+3200]).decode()}}))
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.09)
         for _ in range(60):
             await ws.send(json.dumps({"event": "media", "media": {"payload": base64.b64encode(b"\x00\x00"*320).decode()}}))
-            await asyncio.sleep(0.01)
+            await asyncio.sleep(0.02)
 
         # 4. receive the AI's reply media frames
         first_reply = None

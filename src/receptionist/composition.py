@@ -102,6 +102,18 @@ def build_stt_provider(settings: Any) -> STTProvider | None:
     return None
 
 
+def build_stt_fallback_provider(settings: Any) -> STTProvider | None:
+    """Batch fallback for the streaming-STT tail: Sarvam batch is the fastest and
+    most accurate one-shot transcriber (see `scripts/benchmark_stt_tail.py`)."""
+    if settings.stt_provider == "sarvam":
+        return None  # already batch-primary
+    if settings.sarvam_api_key:
+        return SarvamSTTAdapter(
+            api_key=settings.sarvam_api_key.get_secret_value(), model=settings.sarvam_stt_model,
+        )
+    return None
+
+
 def build_tts_provider(settings: Any) -> TTSProvider | None:
     if settings.tts_provider == "sarvam" and settings.sarvam_api_key:
         return SarvamTTSAdapter(

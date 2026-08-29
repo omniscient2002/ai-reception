@@ -79,6 +79,18 @@ def _pipeline(**kw) -> TurnPipeline:
     return TurnPipeline(**defaults)
 
 
+def test_provisional_template_only_for_confident_template_turns():
+    templates = ResponseTemplateCache()
+    templates.put(tenant_id="t1", key="hours", version=1, text="We're open 9 to 5.")
+    pipeline = _pipeline(templates=templates)
+    # template turn → authoritative text
+    assert pipeline.provisional_template("what are your hours?", "t1") == "We're open 9 to 5."
+    # LLM turn (no template key) → None (not safe to speak provisionally)
+    assert pipeline.provisional_template("I want to book an appointment tomorrow", "t1") is None
+    # no tenant → None
+    assert pipeline.provisional_template("what are your hours?", None) is None
+
+
 @pytest.mark.asyncio
 async def test_faq_routes_to_template_no_llm():
     templates = ResponseTemplateCache()
@@ -200,3 +212,40 @@ async def test_stream_speak_tool_call_falls_back_to_batch():
     assert final is not None
     # fallback ran the batch path (complete_turn), producing the non-streamed reply text
     assert final.reply_text == "We are in Indiranagar."
+
+
+class ChunkedTTS:
+    """Yields one audio chunk per sentence (native streaming shape)."""
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def synthesize(self, text: str, voice: VoiceSpec) -> SynthesizedAudio:
+        self.calls.append(text)
+        return SynthesizedAudio(audio=pcm_to_wav(b"\x00\x00" * 400, 22050, 1), format="wav")
+
+    async def synthesize_stream(self, text, voice):
+        async for sentence in text:
+            self.calls.append(sentence)
+            yield SynthesizedAudio(audio=pcm_to_wav(b"\x00\x00" * 400, 22050, 1), format="wav")
+
+
+@pytest.mark.asyncio
+async def test_stream_speak_template_yields_incremental_chunks():
+    """The template path must stream per-sentence chunks (first audio ASAP), not
+    buffer the whole reply into one blob."""
+    templates = ResponseTemplateCache()
+    templates.put(tenant_id="t1", key="hours", version=1, text="We're open 9 to 5. See you soon.")
+    tts = ChunkedTTS()
+    pipeline = _pipeline(tts=tts, templates=templates)
+
+    chunks: list[bytes] = []
+    final = None
+    async for pcm, out in pipeline.stream_speak(transcript="what are your hours?", history=[], tenant_id="t1"):
+        if pcm:
+            chunks.append(pcm)
+        if out is not None:
+            final = out
+
+    assert final is not None and final.template_hit is True
+    assert len(chunks) == 2  # two sentences streamed incrementally (not one blob)

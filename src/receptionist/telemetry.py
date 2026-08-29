@@ -27,6 +27,17 @@ webhook_processing_ms: Histogram
 webhook_failures_total: Counter
 security_events_total: Counter
 
+# Streaming-STT latency/health metrics (Priority #1). Initialized to None so
+# downstream code is safe even before ``setup_telemetry`` runs (e.g. the
+# synthetic benchmark); the guarded helpers below no-op in that case.
+stt_eot_to_final_ms: Histogram | None = None
+stt_interim_latency_ms: Histogram | None = None
+stt_stream_failure_total: Counter | None = None
+stt_stream_drop_total: Counter | None = None
+fmr_ms: Histogram | None = None
+tts_ttfb_ms: Histogram | None = None
+tts_total_ms: Histogram | None = None
+
 
 def setup_telemetry(
     settings: Settings,
@@ -37,6 +48,8 @@ def setup_telemetry(
 ) -> None:
     global _initialized, booking_total, tool_executions_total, tool_latency_ms
     global webhook_processing_ms, webhook_failures_total, security_events_total
+    global stt_eot_to_final_ms, stt_interim_latency_ms, stt_stream_failure_total
+    global stt_stream_drop_total, fmr_ms, tts_ttfb_ms, tts_total_ms
     if _initialized and not force:
         return
     _initialized = True
@@ -80,6 +93,62 @@ def setup_telemetry(
     security_events_total = meter.create_counter(
         "security_events_total", description="Security events by kind",
     )
+    stt_eot_to_final_ms = meter.create_histogram(
+        "stt_eot_to_final_ms", description="End-of-turn → final STT transcript latency (ms)",
+    )
+    stt_interim_latency_ms = meter.create_histogram(
+        "stt_interim_latency_ms", description="Speech start → first STT partial latency (ms)",
+    )
+    stt_stream_failure_total = meter.create_counter(
+        "stt_stream_failure_total", description="Streaming STT session failures by reason",
+    )
+    stt_stream_drop_total = meter.create_counter(
+        "stt_stream_drop_total", description="Streaming STT chunks dropped under backpressure",
+    )
+    fmr_ms = meter.create_histogram(
+        "fmr_ms", description="First meaningful response latency from end-of-speech (ms)",
+    )
+    tts_ttfb_ms = meter.create_histogram(
+        "tts_ttfb_ms", description="TTS time-to-first-audio (request start → first chunk, ms)",
+    )
+    tts_total_ms = meter.create_histogram(
+        "tts_total_ms", description="TTS total synthesis latency (ms)",
+    )
+
+
+def record_fmr(ms: float) -> None:
+    if fmr_ms is not None:
+        fmr_ms.record(ms)
+
+
+def record_stt_eot_to_final(ms: float) -> None:
+    if stt_eot_to_final_ms is not None:
+        stt_eot_to_final_ms.record(ms)
+
+
+def record_stt_interim_latency(ms: float) -> None:
+    if stt_interim_latency_ms is not None:
+        stt_interim_latency_ms.record(ms)
+
+
+def count_stt_stream_failure(reason: str) -> None:
+    if stt_stream_failure_total is not None:
+        stt_stream_failure_total.add(1, {"reason": reason})
+
+
+def count_stt_stream_drop(n: int) -> None:
+    if stt_stream_drop_total is not None:
+        stt_stream_drop_total.add(n)
+
+
+def record_tts_ttfb(ms: float) -> None:
+    if tts_ttfb_ms is not None:
+        tts_ttfb_ms.record(ms)
+
+
+def record_tts_total(ms: float) -> None:
+    if tts_total_ms is not None:
+        tts_total_ms.record(ms)
 
 
 def tracer() -> Tracer:

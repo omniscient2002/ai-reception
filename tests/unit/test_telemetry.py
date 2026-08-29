@@ -49,6 +49,27 @@ def test_business_metrics_recorded(in_memory_telemetry):
     assert any(p.attributes.get("status") == "success" and p.value >= 1 for p in points)
 
 
+def test_streaming_stt_metrics_recorded(in_memory_telemetry):
+    _, metric_reader = in_memory_telemetry
+    telemetry.record_fmr(123.0)
+    telemetry.record_stt_eot_to_final(45.0)
+    telemetry.record_stt_interim_latency(10.0)
+    telemetry.count_stt_stream_failure("session_failed")
+    telemetry.count_stt_stream_drop(2)
+
+    metrics_by_name = {}
+    for resource_metrics in metric_reader.get_metrics_data().resource_metrics:
+        for scope_metrics in resource_metrics.scope_metrics:
+            for metric in scope_metrics.metrics:
+                metrics_by_name[metric.name] = metric
+
+    assert "fmr_ms" in metrics_by_name
+    assert "stt_eot_to_final_ms" in metrics_by_name
+    assert "stt_interim_latency_ms" in metrics_by_name
+    assert "stt_stream_failure_total" in metrics_by_name
+    assert "stt_stream_drop_total" in metrics_by_name
+
+
 def test_log_correlation_injects_trace_id(in_memory_telemetry):
     from receptionist.logging import trace_context_processor
 
