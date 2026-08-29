@@ -5,6 +5,40 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Production phases P1–P6 (live-path wiring + streaming + benchmark)
+
+- **P1** — wired `tenant_id` + `ResponseTemplateCache` into the live agentstream route: tenant
+  resolution now seeds templates from authoritative `Business`/`BusinessHour` data
+  (`conversation/templates.py`), and the `LatencyController` maps FAQ utterances to knowledge
+  kinds (`hours`/`pricing`/`location`/`contact`/`faq`), so the deterministic fast path actually
+  fires on real calls.
+- **P2** — `DeepgramStreamingAdapter` (`adapters/stt/deepgram_streaming.py`): native WebSocket
+  with interim results (`TransportCapabilities(streaming_stt=True)`); batch fallback kept.
+  Selectable via `STT_PROVIDER=deepgram-streaming`.
+- **P3** — `StreamingTTSAdapter` (`adapters/tts/streaming.py`): incremental per-sentence audio +
+  `Interruption` cancellation (`streaming_tts=True`).
+- **P4** — wired `Interruption` (barge-in cancels the LLM turn via `run_speculative` and the TTS
+  per sentence) and `SpeculationBudget` into `TurnPipeline`/`AgentStreamSession`.
+- **P5** — `scripts/benchmark_latency.py` measures FAR/FMR/TRC P50/P90/P95/P99 + template/LLM
+  split + hit rates + cost per successful call.
+- **Result →** full suite 708 passed; `ruff` clean; `mypy --strict` clean on all new files.
+
+**Measured (injected STT=80ms / LLM=200ms / TTS=120ms, 30-turn corpus — not a production claim):**
+
+| metric | value |
+|---|---|
+| FMR P50 / P90 / P95 / P99 | 401.1 / 401.7 / 401.8 / 401.8 ms |
+| template FMR P95 | 200.9 ms (deterministic path, 2× faster) |
+| LLM FMR P95 | 401.8 ms |
+| template hit rate | 30% |
+| speculation hit rate | 0% (not yet driven by streaming partials) |
+| cost per successful call | ~$0.019 |
+
+**Measured bottleneck:** the serial batch STT→LLM→TTS chain (the LLM stage dominates); the
+deterministic template path halves FMR but only covers 30% of turns. Next highest-impact
+optimization: overlap LLM text streaming with sentence-chunked TTS (requires verified native
+streaming LLM/TTS adapters — the batch fallback cannot overlap).
+
 ## 2026-08-29 — Phase 14: benchmark harness + latency/cost model
 
 - Added `receptionist/evals/latency.py` (`percentile` nearest-rank + `LatencyMetrics` reporting
