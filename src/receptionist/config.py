@@ -72,12 +72,16 @@ class Settings(BaseSettings):
     sarvam_stt_model: str = "saarika:v2.5"
 
     # --- TTS (doc §21) ---
-    tts_provider: Literal["sarvam", "elevenlabs"] | None = None
+    tts_provider: Literal["sarvam", "elevenlabs", "cartesia"] | None = None
     sarvam_tts_model: str = "bulbul:v3"
     sarvam_voice: str = "ishita"
     elevenlabs_api_key: SecretStr | None = None
     elevenlabs_voice_id: str | None = None
     elevenlabs_model: str = "eleven_flash_v2_5"
+    cartesia_api_key: SecretStr | None = None
+    cartesia_model: str = "sonic-3"
+    cartesia_voice_id: str = "c2ad7092-0447-47ea-948b-61fbb6faf153"
+    cartesia_language: str = "en"
 
     # --- Telephony (doc §18) ---
     telephony_provider: Literal["exotel", "plivo"] | None = None

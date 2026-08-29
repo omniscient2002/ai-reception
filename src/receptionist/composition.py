@@ -113,6 +113,14 @@ def build_tts_provider(settings: Any) -> TTSProvider | None:
             api_key=settings.elevenlabs_api_key.get_secret_value(),
             voice_id=settings.elevenlabs_voice_id, model=settings.elevenlabs_model,
         )
+    if settings.tts_provider == "cartesia" and settings.cartesia_api_key:
+        from receptionist.adapters.tts.cartesia import CartesiaTTSAdapter
+
+        return CartesiaTTSAdapter(
+            api_key=settings.cartesia_api_key.get_secret_value(),
+            model=settings.cartesia_model, voice_id=settings.cartesia_voice_id,
+            language=settings.cartesia_language,
+        )
     return None
 
 

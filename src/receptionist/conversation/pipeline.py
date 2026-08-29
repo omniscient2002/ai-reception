@@ -189,6 +189,10 @@ class TurnPipeline:
             sentence_chunk_stream(_once(reply_text)),
             VoiceSpec(language=self._language),
         ):
-            out, src_rate, _ = wav_to_pcm(audio.audio)
+            if audio.format == "raw":
+                out = audio.audio
+                src_rate = audio.sample_rate or self._sample_rate
+            else:
+                out, src_rate, _ = wav_to_pcm(audio.audio)
             pcm.extend(resample_pcm16(out, src_rate, self._sample_rate))
         return bytes(pcm)

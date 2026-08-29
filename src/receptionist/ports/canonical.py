@@ -135,6 +135,7 @@ class VoiceSpec:
 class SynthesizedAudio:
     audio: bytes
     format: str
+    sample_rate: int | None = None  # set when the audio is raw PCM (no container)
 
 
 @dataclass(frozen=True)

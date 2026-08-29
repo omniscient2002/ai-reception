@@ -16,11 +16,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
-from receptionist.adapters.stt.sarvam import SarvamSTTAdapter
-from receptionist.adapters.tts.sarvam import SarvamTTSAdapter
 from receptionist.adapters.voice.exotel.agentstream import AgentStreamSession
 from receptionist.api.deps import redis_dependency, rls_uow_factory, session_factory
-from receptionist.composition import build_agent
+from receptionist.composition import build_agent, build_stt_provider, build_tts_provider
 from receptionist.config import Settings, get_settings
 from receptionist.conversation.templates import build_business_templates
 from receptionist.conversation.tools.router import execute_tool as execute_tool_router
@@ -205,16 +203,16 @@ async def agentstream_ws(ws: WebSocket) -> None:
         return
     await ws.accept()
     agent = build_agent(settings)
-    if agent is None or not settings.sarvam_api_key:
+    stt = build_stt_provider(settings)
+    tts = build_tts_provider(settings)
+    if agent is None or stt is None or tts is None:
         await ws.close(code=1011, reason="agent not configured")
         return
 
-    sar_key = settings.sarvam_api_key.get_secret_value()
     session = AgentStreamSession(
         agent=agent,
-        stt=SarvamSTTAdapter(api_key=sar_key, model=settings.sarvam_stt_model),
-        tts=SarvamTTSAdapter(api_key=sar_key, model=settings.sarvam_tts_model,
-                             voice=settings.sarvam_voice),
+        stt=stt,
+        tts=tts,
         policy=_build_policy(settings),
         language=settings.livekit_language,
         sample_rate=16000,
