@@ -193,10 +193,97 @@ class TurnPipeline:
             sentence_chunk_stream(_once(reply_text)),
             VoiceSpec(language=self._language),
         ):
-            if audio.format == "raw":
-                out = audio.audio
-                src_rate = audio.sample_rate or self._sample_rate
-            else:
-                out, src_rate, _ = wav_to_pcm(audio.audio)
-            pcm.extend(resample_pcm16(out, src_rate, self._sample_rate))
+            pcm.extend(self._audio_to_pcm(audio))
         return bytes(pcm)
+
+    def _audio_to_pcm(self, audio: Any) -> bytes:
+        if audio.format == "raw":
+            out = audio.audio
+            src_rate = audio.sample_rate or self._sample_rate
+        else:
+            out, src_rate, _ = wav_to_pcm(audio.audio)
+        return resample_pcm16(out, src_rate, self._sample_rate)
+
+    async def stream_speak(
+        self,
+        *,
+        transcript: str,
+        history: list[dict[str, Any]],
+        tenant_id: str | None = None,
+        pending_results: list[ToolResultView] | None = None,
+    ) -> AsyncIterator[tuple[bytes, TurnOutput | None]]:
+        """Stream the reply: controller → template/LLM → sentence-chunked streaming TTS.
+
+        Yields ``(pcm, None)`` for each audio chunk and, finally, ``(b"", TurnOutput)`` with the
+        reply text + updated history. The LLM reply text is streamed (``stream_turn``) into the
+        sentence chunker into streaming TTS, so TTS starts on the first sentence while the LLM is
+        still generating. A tool call mid-stream falls back to the batch tool loop (tool calls
+        precede text in practice, so no partial audio has been spoken).
+        """
+        decision = self._controller(transcript)
+
+        if decision.escalate:
+            pcm = await self.synthesize(HANDOFF_REPLY)
+            out = TurnOutput(HANDOFF_REPLY, list(history), decision.route.value, guarded=True)
+            if pcm:
+                yield (pcm, None)
+            yield (b"", out)
+            return
+
+        if decision.template_key is not None and self._templates is not None and tenant_id is not None:
+            text = self._templates.get_text(tenant_id=tenant_id, key=decision.template_key)
+            if text is not None:
+                pcm = await self.synthesize(text)
+                out = TurnOutput(text, list(history), decision.route.value, guarded=True, template_hit=True)
+                if pcm:
+                    yield (pcm, None)
+                yield (b"", out)
+                return
+
+        tts: TTSProvider = self._tts
+        if self._interruption is not None:
+            tts = StreamingTTSAdapter(self._tts, interruption=self._interruption)
+
+        streamed: list[str] = []
+        try:
+            async for audio in tts.synthesize_stream(
+                sentence_chunk_stream(self._llm_text_stream(transcript, list(history), streamed)),
+                VoiceSpec(language=self._language),
+            ):
+                yield (self._audio_to_pcm(audio), None)
+        except _ToolCallDetected:
+            output = await self._llm_turn(decision, transcript, history, pending_results or [])
+            pcm = await self.synthesize(output.reply_text)
+            if pcm:
+                yield (pcm, None)
+            yield (b"", output)
+            return
+
+        reply = "".join(streamed)
+        new_history = list(history)
+        if reply:
+            new_history.append({"role": "user", "content": transcript})
+            new_history.append({"role": "assistant", "content": reply})
+        yield (b"", TurnOutput(reply, new_history, decision.route.value))
+
+    async def _llm_text_stream(
+        self,
+        transcript: str,
+        history: list[dict[str, Any]],
+        sink: list[str],
+    ) -> AsyncIterator[str]:
+        """Yield streamed LLM text deltas; raise ``_ToolCallDetected`` on a tool call."""
+        async for ev in self._agent.stream_respond(
+            system_policy=self._policy, caller_turn=transcript, history=history,
+        ):
+            if ev.tool_calls:
+                raise _ToolCallDetected(ev.tool_calls)
+            if ev.delta:
+                sink.append(ev.delta)
+                yield ev.delta
+
+
+class _ToolCallDetected(Exception):
+    def __init__(self, tool_calls: list[Any]) -> None:
+        self.tool_calls = tool_calls
+        super().__init__("tool call detected mid-stream")

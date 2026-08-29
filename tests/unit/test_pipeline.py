@@ -14,6 +14,8 @@ from receptionist.conversation.pipeline import TurnPipeline
 from receptionist.conversation.speculation import SpeculationBudget
 from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.ports.canonical import (
+    LLMStreamEvent,
+    LLMToolCall,
     LLMTurnRequest,
     LLMTurnResult,
     SynthesizedAudio,
@@ -33,6 +35,26 @@ class SlowLLM:
     async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
         await asyncio.sleep(10)
         return LLMTurnResult(reply_text="slow")
+
+
+class StreamingLLM:
+    """Streams text word-by-word, or emits a tool call."""
+
+    def __init__(self, text: str = "Sure, when would you like to come in?", tool_call=None) -> None:
+        self._text = text
+        self._tool_call = tool_call
+
+    async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
+        return LLMTurnResult(reply_text=self._text, tool_calls=[])
+
+    async def stream_turn(self, req: LLMTurnRequest):
+        if self._tool_call:
+            yield LLMStreamEvent(tool_calls=self._tool_call, finished=True)
+            return
+        words = self._text.split(" ")
+        for i, w in enumerate(words):
+            yield LLMStreamEvent(delta=w + ("" if i == len(words) - 1 else " "))
+        yield LLMStreamEvent(finished=True)
 
 
 class StubTTS:
@@ -145,3 +167,36 @@ async def test_synthesize_with_interruption_uses_incremental_tts():
     await pipeline.synthesize("First. Second.")
     # interruption → StreamingTTSAdapter → per-sentence synthesis (incremental, cancellable).
     assert tts.calls == ["First.", "Second."]
+
+
+@pytest.mark.asyncio
+async def test_stream_speak_streams_llm_to_tts():
+    tts = StubTTS()
+    pipeline = _pipeline(agent=ConversationAgent(StreamingLLM("Namaste. How can I help you today?")), tts=tts)
+    chunks = []
+    final = None
+    async for pcm, out in pipeline.stream_speak(transcript="hi", history=[]):
+        if pcm:
+            chunks.append(pcm)
+        if out is not None:
+            final = out
+    assert len(chunks) > 0
+    assert final is not None
+    assert final.reply_text == "Namaste. How can I help you today?"
+    assert final.history[-1]["role"] == "assistant"
+
+
+@pytest.mark.asyncio
+async def test_stream_speak_tool_call_falls_back_to_batch():
+    llm = StreamingLLM(text="We are in Indiranagar.", tool_call=[LLMToolCall(name="get_business_info", arguments="{}")])
+    pipeline = _pipeline(agent=ConversationAgent(llm), tts=StubTTS())
+    chunks = []
+    final = None
+    async for pcm, out in pipeline.stream_speak(transcript="where are you located?", history=[]):
+        if pcm:
+            chunks.append(pcm)
+        if out is not None:
+            final = out
+    assert final is not None
+    # fallback ran the batch path (complete_turn), producing the non-streamed reply text
+    assert final.reply_text == "We are in Indiranagar."

@@ -33,6 +33,11 @@ class StubLLM:
     async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
         return LLMTurnResult(reply_text="నమస్తే", tool_calls=[])
 
+    def stream_turn(self, req: LLMTurnRequest):
+        from receptionist.ports.llm import materialize_stream
+
+        return materialize_stream(self.complete_turn, req)
+
 
 class StubSTT:
     async def transcribe(self, audio: bytes, cfg: TranscribeConfig) -> Transcript:

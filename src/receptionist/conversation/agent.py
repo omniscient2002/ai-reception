@@ -5,14 +5,14 @@ commit. This is the "we own the conversation" layer that de-Vapis the brain."""
 import json
 import re
 import unicodedata
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from receptionist.application.dto import ToolResult, ToolStatus
 from receptionist.conversation.tools.registry import TOOLS, per_call_limit
 from receptionist.domain.languages import SUPPORTED_LANGUAGES
-from receptionist.ports.canonical import LLMToolCall, LLMTurnRequest, LLMUsage
+from receptionist.ports.canonical import LLMStreamEvent, LLMToolCall, LLMTurnRequest, LLMUsage
 from receptionist.ports.llm import LLMProvider
 
 ToolExecutor = Callable[[str, dict[str, Any]], Awaitable[Any]]
@@ -177,6 +177,16 @@ class ConversationAgent:
         return AgentResponse(
             reply_text=result.reply_text, tool_calls=result.tool_calls, usage=result.usage,
         )
+
+    def stream_respond(self, *, system_policy: str, caller_turn: str,
+                       history: list[dict[str, Any]] | None = None) -> AsyncIterator[LLMStreamEvent]:
+        """Stream the LLM's reply tokens (no tool execution)."""
+        return self._llm.stream_turn(LLMTurnRequest(
+            system_policy=system_policy,
+            caller_turn=caller_turn,
+            tools=canonical_tools(),
+            history=history or [],
+        ))
 
 
 async def handle_turn(agent: ConversationAgent, *, system_policy: str, caller_turn: str,
