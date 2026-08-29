@@ -112,6 +112,7 @@ class AgentStreamSession:
 
     def set_tool_executor(self, execute_tool: ToolExecutor) -> None:
         self._execute_tool = execute_tool
+        self._pipeline.set_execute_tool(execute_tool)
 
     def has_audio(self) -> bool:
         return self._engine.has_audio()

@@ -87,6 +87,10 @@ class TurnPipeline:
         """Replace the template cache (wired after tenant resolution on the live path)."""
         self._templates = templates
 
+    def set_execute_tool(self, execute_tool: ToolExecutor | None) -> None:
+        """Set/clear the tool executor (wired after tenant resolution on the live path)."""
+        self._execute_tool = execute_tool
+
     async def run(
         self,
         *,

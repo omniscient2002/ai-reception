@@ -96,6 +96,17 @@ def test_agentstream_auth_fails_closed():
     assert _agentstream_authorized("right", "right") is True
 
 
+def test_set_tool_executor_propagates_to_pipeline():
+    """Regression: set_tool_executor must reach the pipeline's tool loop (Phase 14 bug)."""
+    session = _make_session()
+
+    async def noop(name, args):
+        return None
+
+    session.set_tool_executor(noop)
+    assert session._pipeline._execute_tool is noop
+
+
 @pytest.mark.asyncio
 async def test_session_full_turn():
     session = AgentStreamSession(

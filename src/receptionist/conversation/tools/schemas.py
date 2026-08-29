@@ -22,7 +22,6 @@ class GetBusinessInfoArgs(BaseModel):
 
 class GetBusinessHoursArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    day: date | None = None
 
 class CheckAvailabilityArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
