@@ -5,6 +5,19 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-29 — Phase 12: deterministic latency controller + template cache
+
+- Added `receptionist/conversation/latency_controller.py` (`decide()` → `ControllerDecision`):
+  a pure, deterministic routing decision that reuses the frozen spine 5-path `route()` and the
+  front-office intent classifier — template (no LLM) / fast / strong / human. Added a
+  per-tenant, versioned `ResponseTemplateCache` (`receptionist/conversation/template_cache.py`)
+  for the zero-LLM fast path. **Why →** the cheapest capable layer handles each turn; an LLM is
+  never used to choose which LLM to call. **Evidence →** `tests/unit/test_latency_controller.py`
+  (8 tests: FAQ/greeting → template, booking → LLM, complaint/transfer → human, high-risk → human,
+  determinism, cache tenancy/versioning). **Result →** full suite 674 passed; `ruff` clean;
+  `mypy --strict` clean on the new files. (Wiring the decision into the live turn loop is the
+  Phase 12→13 boundary, done with the async pipeline.)
+
 ## 2026-08-29 — Phase 11: audio engine + adaptive endpointing + deadline
 
 - Extracted the inline content-based VAD out of `AgentStreamSession` into a pure
