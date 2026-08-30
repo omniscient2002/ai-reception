@@ -71,7 +71,7 @@ export function Header() {
           <Tooltip>
             <TooltipTrigger asChild>
               <Link
-                href="/calls"
+                href="/live"
                 className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-[12px] font-medium text-success hover:bg-secondary"
               >
                 <StatusDot tone="success" pulse />

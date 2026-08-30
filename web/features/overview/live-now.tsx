@@ -49,7 +49,7 @@ export function LiveNow({ calls }: { calls: LiveCall[] }) {
             return (
               <Link
                 key={call.id}
-                href="/calls"
+                href="/live"
                 className="flex items-center gap-3 rounded-lg px-2 py-2.5 transition-colors hover:bg-secondary/60"
               >
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-[12px] font-semibold text-secondary-foreground">
