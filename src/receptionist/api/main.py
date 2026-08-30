@@ -11,7 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from receptionist import telemetry
-from receptionist.api.routes import admin, agent, agentstream, health, overview, webhooks_razorpay, webhooks_vapi
+from receptionist.api.routes import admin, agent, agentstream, health, live, overview, webhooks_razorpay, webhooks_vapi
 from receptionist.config import get_settings
 from receptionist.infrastructure.http import close_shared_client
 from receptionist.logging import bind_context, clear_context, setup_logging
@@ -107,6 +107,7 @@ def create_app() -> FastAPI:
     app.include_router(webhooks_razorpay.router)
     app.include_router(admin.router)
     app.include_router(overview.router)
+    app.include_router(live.router)
     app.include_router(agent.router)
     app.include_router(agentstream.router)
 

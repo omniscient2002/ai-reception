@@ -44,6 +44,16 @@ export const RealUsageSummarySchema = z.object({
 });
 export type RealUsageSummary = z.infer<typeof RealUsageSummarySchema>;
 
+export const RealLiveCallSchema = z.object({
+  id: Uuid,
+  caller_name: z.string().nullable().optional(),
+  caller_phone_e164: z.string().nullable().optional(),
+  status: z.string(),
+  started_at: z.string().nullable().optional(),
+  elapsed_seconds: z.number(),
+});
+export type RealLiveCall = z.infer<typeof RealLiveCallSchema>;
+
 export const RealOverviewSchema = z.object({
   calls_today: z.number(),
   answer_rate_pct: z.number().nullable(),

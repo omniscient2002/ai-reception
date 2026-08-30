@@ -10,7 +10,9 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealLiveCall } from "@/lib/api/mappers";
+import { env } from "@/lib/env";
 import type { LiveCallDetail } from "@/lib/types";
 import { formatDurationShort, formatPhone } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -24,30 +26,60 @@ const stateConfig = {
   ai_processing: { icon: Loader2, label: "AI processing", cls: "text-muted-foreground animate-spin" },
 } as const;
 
+function useNow(intervalMs = 1000) {
+  const [now, setNow] = React.useState(() => Date.now());
+  React.useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), intervalMs);
+    return () => window.clearInterval(t);
+  }, [intervalMs]);
+  return now;
+}
+
 export function LiveCallsPage() {
-  const [calls, setCalls] = React.useState<LiveCallDetail[] | null>(null);
+  const [snapshot, setSnapshot] = React.useState<{
+    items: LiveCallDetail[];
+    at: number;
+  } | null>(null);
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
-  const [tick, setTick] = React.useState(0);
+  const now = useNow(1000);
+
+  const fetchCalls = React.useCallback(async () => {
+    const items = env.isLive
+      ? (await realApi.listLiveCalls()).items.map(mapRealLiveCall)
+      : await api.getLiveCallDetails();
+    return items;
+  }, []);
 
   React.useEffect(() => {
     let active = true;
-    api.getLiveCallDetails().then((c) => {
-      if (active) {
-        setCalls(c);
-        setSelectedId((prev) => prev ?? c[0]?.id ?? null);
-      }
-    });
+    const load = async () => {
+      const items = await fetchCalls();
+      if (!active) return;
+      setSnapshot({ items, at: Date.now() });
+      setSelectedId((prev) => prev ?? items[0]?.id ?? null);
+    };
+    load();
+    const t = window.setInterval(() => {
+      if (env.isLive) load();
+    }, 3000);
     return () => {
       active = false;
+      window.clearInterval(t);
     };
-  }, []);
+  }, [fetchCalls]);
 
-  React.useEffect(() => {
-    const t = window.setInterval(() => setTick((v) => v + 1), 1000);
-    return () => window.clearInterval(t);
-  }, []);
-
+  const calls = snapshot?.items ?? null;
   const selected = calls?.find((c) => c.id === selectedId) ?? null;
+
+  const elapsed = React.useCallback(
+    (c: LiveCallDetail) => {
+      if (c.startedAt) {
+        return Math.max(0, Math.floor((now - new Date(c.startedAt).getTime()) / 1000));
+      }
+      return c.elapsedSec + Math.max(0, Math.floor((now - (snapshot?.at ?? now)) / 1000));
+    },
+    [now, snapshot?.at],
+  );
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0">
@@ -85,7 +117,7 @@ export function LiveCallsPage() {
                         {c.callerName}
                       </span>
                       <span className="ml-auto text-[12px] text-muted-foreground tnum">
-                        {formatDurationShort(c.elapsedSec + tick)}
+                        {formatDurationShort(elapsed(c))}
                       </span>
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-[12px] text-muted-foreground">
@@ -131,58 +163,70 @@ export function LiveCallsPage() {
 
             <div className="grid flex-1 grid-cols-1 gap-4 overflow-y-auto p-5 lg:grid-cols-3">
               <div className="space-y-3 lg:col-span-2">
-                {selected.transcript.map((t, i) => {
-                  const isLast = i === selected.transcript.length - 1;
-                  const isAi = t.speaker === "ai";
-                  return (
-                    <div key={t.id} className={cn("flex", isAi ? "justify-start" : "justify-end")}>
-                      <div
-                        className={cn(
-                          "max-w-[80%] rounded-xl px-3 py-2 text-[13px]",
-                          isAi
-                            ? "rounded-tl-sm border border-border bg-card text-foreground shadow-card"
-                            : "rounded-tr-sm bg-primary/10 text-foreground",
-                        )}
-                      >
+                {selected.transcript.length === 0 ? (
+                  <div className="flex h-full min-h-[200px] items-center justify-center rounded-xl border border-dashed border-border text-[13px] text-muted-foreground">
+                    Live transcript isn&apos;t available yet — realtime streaming is on the way.
+                  </div>
+                ) : (
+                  selected.transcript.map((t, i) => {
+                    const isLast = i === selected.transcript.length - 1;
+                    const isAi = t.speaker === "ai";
+                    return (
+                      <div key={t.id} className={cn("flex", isAi ? "justify-start" : "justify-end")}>
                         <div
                           className={cn(
-                            "mb-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                            isAi ? "text-primary" : "text-foreground/60",
+                            "max-w-[80%] rounded-xl px-3 py-2 text-[13px]",
+                            isAi
+                              ? "rounded-tl-sm border border-border bg-card text-foreground shadow-card"
+                              : "rounded-tr-sm bg-primary/10 text-foreground",
                           )}
                         >
-                          {isAi ? "Receptionist" : selected.callerName.split(" ")[0]}
-                        </div>
-                        <p className="leading-relaxed">{t.text}</p>
-                        {isLast && (
-                          <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
-                            <StatusDot tone={isAi ? "success" : "info"} pulse />
-                            {isAi ? "Speaking" : "Listening"}
+                          <div
+                            className={cn(
+                              "mb-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                              isAi ? "text-primary" : "text-foreground/60",
+                            )}
+                          >
+                            {isAi ? "Receptionist" : selected.callerName.split(" ")[0]}
                           </div>
-                        )}
+                          <p className="leading-relaxed">{t.text}</p>
+                          {isLast && (
+                            <div className="mt-1 flex items-center gap-1 text-[10px] text-muted-foreground">
+                              <StatusDot tone={isAi ? "success" : "info"} pulse />
+                              {isAi ? "Speaking" : "Listening"}
+                            </div>
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
 
               <div className="space-y-2">
                 <h3 className="text-[12px] font-semibold uppercase tracking-wide text-muted-foreground">
                   Actions
                 </h3>
-                {selected.actions.map((a) => (
-                  <div
-                    key={a.id}
-                    className="flex items-center gap-2 rounded-lg border border-border px-3 py-2"
-                  >
-                    <StatusDot tone={a.status === "success" ? "success" : "info"} />
-                    <div className="min-w-0 flex-1">
-                      <div className="text-[13px] font-medium text-foreground">{a.label}</div>
-                      {a.detail && (
-                        <div className="text-[12px] text-muted-foreground">{a.detail}</div>
-                      )}
+                {selected.actions.length === 0 ? (
+                  <p className="text-[12px] text-muted-foreground">
+                    No actions recorded yet for this call.
+                  </p>
+                ) : (
+                  selected.actions.map((a) => (
+                    <div
+                      key={a.id}
+                      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2"
+                    >
+                      <StatusDot tone={a.status === "success" ? "success" : "info"} />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-[13px] font-medium text-foreground">{a.label}</div>
+                        {a.detail && (
+                          <div className="text-[12px] text-muted-foreground">{a.detail}</div>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
           </>

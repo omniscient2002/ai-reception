@@ -1,5 +1,5 @@
-import type { OverviewData, ActivityPoint, Call, CallStatus } from "@/lib/types";
-import type { RealCall, RealCallDetail, RealOverview } from "./schemas";
+import type { OverviewData, ActivityPoint, Call, CallStatus, LiveCallDetail } from "@/lib/types";
+import type { RealCall, RealCallDetail, RealLiveCall, RealOverview } from "./schemas";
 
 function pct(value: number | null): string {
   return value == null ? "—" : `${value}%`;
@@ -108,4 +108,19 @@ export function mapRealCallDetail(real: RealCallDetail): Call {
     ];
   }
   return call;
+}
+
+export function mapRealLiveCall(real: RealLiveCall): LiveCallDetail {
+  return {
+    id: real.id,
+    callerName: real.caller_name ?? "Unknown caller",
+    phone: real.caller_phone_e164 ?? "",
+    intent: "In progress",
+    sentiment: "neutral",
+    elapsedSec: real.elapsed_seconds,
+    startedAt: real.started_at ?? undefined,
+    status: "ai_processing",
+    transcript: [],
+    actions: [],
+  };
 }

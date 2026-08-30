@@ -390,6 +390,7 @@ export interface LiveCallDetail {
   intent: string;
   sentiment: Sentiment;
   elapsedSec: number;
+  startedAt?: string;
   status: "ai_speaking" | "ai_listening" | "ai_processing";
   transcript: LiveCallTranscript[];
   actions: { id: string; label: string; status: ToolStatus; detail?: string }[];

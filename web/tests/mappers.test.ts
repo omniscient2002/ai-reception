@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { mapCallStatus, mapRealCall, mapRealCallDetail, mapRealOverview } from "@/lib/api/mappers";
+import {
+  mapCallStatus,
+  mapRealCall,
+  mapRealCallDetail,
+  mapRealLiveCall,
+  mapRealOverview,
+} from "@/lib/api/mappers";
 
 describe("mapRealOverview", () => {
   it("maps a real overview read model to the frontend shape", () => {
@@ -90,5 +96,28 @@ describe("mapRealCall", () => {
     });
     expect(out.transcript).toHaveLength(1);
     expect(out.transcript[0]!.text).toBe("AI: hi");
+  });
+});
+
+describe("mapRealLiveCall", () => {
+  it("maps a live call with caller identity and elapsed", () => {
+    const out = mapRealLiveCall({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      caller_name: "Sarah Johnson",
+      caller_phone_e164: "+919845011223",
+      status: "ACTIVE",
+      started_at: "2026-08-30T10:00:00Z",
+      elapsed_seconds: 83,
+    });
+    expect(out.callerName).toBe("Sarah Johnson");
+    expect(out.elapsedSec).toBe(83);
+    expect(out.startedAt).toBe("2026-08-30T10:00:00Z");
+    expect(out.transcript).toEqual([]);
+  });
+
+  it("defaults missing caller identity", () => {
+    const out = mapRealLiveCall({ id: "b1300229-0512-4423-89bc-3d121b000549", status: "RINGING", elapsed_seconds: 0 });
+    expect(out.callerName).toBe("Unknown caller");
+    expect(out.phone).toBe("");
   });
 });

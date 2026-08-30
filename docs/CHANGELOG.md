@@ -5,6 +5,16 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Live read model (`GET /v1/admin/live`)
+
+- **Backend (VERIFIED)** — `src/receptionist/api/routes/live.py`: live calls (status not ended) with
+  caller name/phone, status, `started_at`, server-computed `elapsed_seconds`, under RLS (`call:read`).
+  `tests/api/test_live.py` (3 tests); full `tests/api` suite 41 passed; `ruff` + `mypy --strict` clean.
+- **Frontend (VERIFIED)** — `RealLiveCallSchema` + `realApi.listLiveCalls()` + `mapRealLiveCall`;
+  Live page fetches real calls in live mode (3s polling via refetch interval) and computes elapsed
+  from the real `started_at` (no fake ticker). Transcript/actions show honest "not available yet"
+  states in live mode. Vitest 36 passed; lint/typecheck/build clean.
+
 ## 2026-08-30 — Calls enrichment + live Calls page
 
 - **Backend (VERIFIED)** — `GET /v1/admin/calls` and `/calls/{id}` now return direction,
