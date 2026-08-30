@@ -4,7 +4,9 @@ import * as React from "react";
 import { CheckCircle2, ChevronRight } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealOverview } from "@/lib/api/mappers";
+import { env } from "@/lib/env";
 import { getGreeting } from "@/lib/format";
 import type { OverviewData } from "@/lib/types";
 import { useReceptionist } from "@/components/layout/receptionist-status";
@@ -50,7 +52,10 @@ export function OverviewPage() {
 
   React.useEffect(() => {
     let mounted = true;
-    api.getOverview().then((d) => {
+    const load = env.isLive
+      ? () => realApi.getOverview().then(mapRealOverview)
+      : () => api.getOverview();
+    load().then((d) => {
       if (mounted) setData(d);
     });
     return () => {

@@ -40,6 +40,29 @@ export const RealUsageSummarySchema = z.object({
 });
 export type RealUsageSummary = z.infer<typeof RealUsageSummarySchema>;
 
+export const RealOverviewSchema = z.object({
+  calls_today: z.number(),
+  answer_rate_pct: z.number().nullable(),
+  appointments_today: z.number(),
+  leads_today: z.number(),
+  live_calls: z.number(),
+  deltas: z.object({
+    calls: z.number().nullable(),
+    answer_rate: z.number().nullable(),
+    appointments: z.number().nullable(),
+    leads: z.number().nullable(),
+  }),
+  activity: z.array(
+    z.object({
+      hour: z.number(),
+      calls: z.number(),
+      answered: z.number(),
+      appointments: z.number(),
+    }),
+  ),
+});
+export type RealOverview = z.infer<typeof RealOverviewSchema>;
+
 export const RealToolExecutionSchema = z.object({
   id: Uuid,
   tool_name: z.string(),

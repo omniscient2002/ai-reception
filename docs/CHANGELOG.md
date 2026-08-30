@@ -5,6 +5,23 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Overview read model (`GET /v1/admin/overview`)
+
+First production read model (doc 19) + frontend integration, proving the live path end-to-end.
+
+- **Backend (VERIFIED)** — `src/receptionist/api/routes/overview.py`: server-side aggregates
+  (calls today, answer rate, appointments today, leads today, live-call count, hourly activity,
+  deltas vs yesterday) computed under RLS; IST day boundaries from tenant timezone. Registered in
+  `main.py`. Requires `call:read` + `appointment:read` + `customer:read`.
+- **Tests (VERIFIED)** — `tests/api/test_overview.py` (3: auth required, aggregation, tenant
+  isolation). Full `tests/api` suite green (34 passed). `ruff` + `mypy --strict` clean.
+- **Frontend (VERIFIED)** — `RealOverviewSchema` (Zod), `realApi.getOverview()`,
+  `mapRealOverview()` (real → `OverviewData`), Overview page branches to the real client in
+  `NEXT_PUBLIC_API_MODE=live`. Vitest 30 passing.
+- **Live observation** — the demo DB contains ~102 stuck `RINGING` calls (100-concurrent-booking
+  test artifacts), so `answer_rate_pct`/`live_calls` are honest-but-ugly (0% / 102). This is correct
+  behaviour (backend truth, no fabrication), and exposes a demo-data hygiene item.
+
 ## 2026-08-30 — Frontend production hardening (Phase 1 foundation)
 
 Auth/session/tenant/authorization/API/observability foundation for the `web/` app, wired to the real

@@ -4,6 +4,7 @@ import {
   RealCallDetailSchema,
   RealCallSchema,
   RealCustomerSchema,
+  RealOverviewSchema,
   RealToolExecutionSchema,
   RealUsageSummarySchema,
   listSchema,
@@ -12,6 +13,7 @@ import {
   type RealCall,
   type RealCallDetail,
   type RealCustomer,
+  type RealOverview,
   type RealToolExecution,
   type RealUsageSummary,
 } from "./schemas";
@@ -62,6 +64,11 @@ export const realApi = {
   async getUsage(): Promise<RealUsageSummary> {
     const data = await request<unknown>(`${BASE}/usage/summary`);
     return parseOrThrow(RealUsageSummarySchema, data);
+  },
+
+  async getOverview(): Promise<RealOverview> {
+    const data = await request<unknown>(`${BASE}/overview`);
+    return parseOrThrow(RealOverviewSchema, data);
   },
 
   async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {
