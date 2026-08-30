@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 
 import { api } from "@/lib/api/client";
+import { env } from "@/lib/env";
+import { LiveUnavailable } from "@/components/live-unavailable";
 import type { Integration, IntegrationCategory } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -64,6 +66,8 @@ export function IntegrationsPage() {
     setConnected((prev) => ({ ...prev, [id]: isConnecting }));
     toast.success(isConnecting ? `${name} connected` : `${name} disconnected`);
   };
+
+  if (env.isLive) return <LiveUnavailable title="Integrations" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

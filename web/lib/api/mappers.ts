@@ -1,5 +1,26 @@
-import type { OverviewData, ActivityPoint, Call, CallStatus, LiveCallDetail } from "@/lib/types";
-import type { RealCall, RealCallDetail, RealLiveCall, RealOverview } from "./schemas";
+import type {
+  OverviewData,
+  ActivityPoint,
+  Call,
+  CallStatus,
+  LiveCallDetail,
+  AnalyticsData,
+  Kpi,
+  SeriesPoint,
+  Appointment,
+  AppointmentStatus,
+  Customer,
+} from "@/lib/types";
+import { formatInr } from "@/lib/format";
+import type {
+  RealAnalytics,
+  RealAppointment,
+  RealCall,
+  RealCallDetail,
+  RealCustomer,
+  RealLiveCall,
+  RealOverview,
+} from "./schemas";
 
 function pct(value: number | null): string {
   return value == null ? "—" : `${value}%`;
@@ -122,5 +143,112 @@ export function mapRealLiveCall(real: RealLiveCall): LiveCallDetail {
     status: "ai_processing",
     transcript: [],
     actions: [],
+  };
+}
+
+function kpi(id: string, label: string, value: string, delta: number | null, positiveIsGood = true): Kpi {
+  return {
+    id,
+    label,
+    value,
+    delta: delta ?? 0,
+    deltaLabel: "vs prior 30 days",
+    positiveIsGood,
+  };
+}
+
+export function mapRealAnalytics(real: RealAnalytics): AnalyticsData {
+  const trend: SeriesPoint[] = real.calls_trend.map((p) => ({ label: p.label, value: p.calls }));
+  const funnel: SeriesPoint[] = real.funnel.map((p) => ({ label: p.label, value: p.value }));
+  const revenue = formatInr(Math.round(real.revenue_paise / 100));
+
+  return {
+    business: {
+      kpis: [
+        kpi("calls", "Total calls", String(real.calls_total), real.calls_delta_pct),
+        kpi("appointments", "Appointments", String(real.appointments_total), real.appointments_delta_pct),
+        {
+          id: "conversion",
+          label: "Call → booking",
+          value: real.conversion_pct == null ? "—" : `${real.conversion_pct}%`,
+          delta: 0,
+          deltaLabel: "vs prior 30 days",
+          positiveIsGood: true,
+        },
+        kpi("revenue", "Revenue opportunity", revenue, null),
+      ],
+      callsTrend: trend,
+      funnel,
+      byIntent: [],
+    },
+    quality: {
+      kpis: [
+        {
+          id: "failed",
+          label: "Failed actions",
+          value: String(real.failed_actions),
+          delta: 0,
+          deltaLabel: "prior 30 days",
+          positiveIsGood: false,
+        },
+        {
+          id: "latency",
+          label: "Avg tool latency",
+          value: real.avg_tool_latency_ms == null ? "—" : `${real.avg_tool_latency_ms}ms`,
+          delta: 0,
+          deltaLabel: "prior 30 days",
+          positiveIsGood: false,
+        },
+      ],
+      accuracyTrend: [],
+      resolution: [],
+      latency: [],
+    },
+  };
+}
+
+const APPOINTMENT_STATUS_MAP: Record<string, AppointmentStatus> = {
+  CONFIRMED: "confirmed",
+  PENDING: "pending",
+  CANCELLED: "cancelled",
+  RESCHEDULED: "rescheduled",
+  COMPLETED: "completed",
+};
+
+export function mapAppointmentStatus(status: string): AppointmentStatus {
+  return APPOINTMENT_STATUS_MAP[status] ?? "confirmed";
+}
+
+export function mapRealAppointment(real: RealAppointment): Appointment {
+  return {
+    id: real.id,
+    customerName: real.customer_name ?? "Customer",
+    customerId: "",
+    type: real.service_name ?? "Appointment",
+    startAt: real.start_at,
+    endAt: real.end_at,
+    status: mapAppointmentStatus(real.status),
+    bookedBy: real.booked_by === "ai" ? "ai" : "manual",
+    confirmationStatus: real.confirmation_status === "sent" ? "sent" : "pending",
+    doctor: real.doctor_name ?? "",
+  };
+}
+
+export function mapRealCustomer(real: RealCustomer): Customer {
+  return {
+    id: real.id,
+    name: real.name,
+    phone: real.phone_e164,
+    isNew: false,
+    status: "active",
+    calls: real.calls_count ?? 0,
+    appointments: real.appointments_count ?? 0,
+    value: "—",
+    lastContact: real.created_at ?? "",
+    createdAt: real.created_at ?? "",
+    tags: [],
+    notes: real.notes ?? "",
+    followUps: [],
+    activity: [],
   };
 }

@@ -5,6 +5,8 @@ import { MessageCircle, MessageSquare, Voicemail, Send } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api/client";
+import { env } from "@/lib/env";
+import { LiveUnavailable } from "@/components/live-unavailable";
 import type { Channel, Conversation, Customer } from "@/lib/types";
 import { formatPhone, formatRelative, formatTime } from "@/lib/format";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -66,6 +68,8 @@ export function InboxPage() {
   const selectedCustomer = selected
     ? customers.find((c) => c.name === selected.customerName)
     : undefined;
+
+  if (env.isLive) return <LiveUnavailable title="Inbox" />;
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0">

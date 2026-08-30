@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  mapAppointmentStatus,
   mapCallStatus,
+  mapRealAnalytics,
+  mapRealAppointment,
   mapRealCall,
   mapRealCallDetail,
+  mapRealCustomer,
   mapRealLiveCall,
   mapRealOverview,
 } from "@/lib/api/mappers";
@@ -119,5 +123,93 @@ describe("mapRealLiveCall", () => {
     const out = mapRealLiveCall({ id: "b1300229-0512-4423-89bc-3d121b000549", status: "RINGING", elapsed_seconds: 0 });
     expect(out.callerName).toBe("Unknown caller");
     expect(out.phone).toBe("");
+  });
+});
+
+describe("mapRealAnalytics", () => {
+  const real = {
+    period_days: 30,
+    calls_total: 1248,
+    calls_delta_pct: 12.0,
+    appointments_total: 214,
+    appointments_delta_pct: 23.0,
+    conversion_pct: 17.1,
+    revenue_paise: 420000,
+    failed_actions: 3,
+    avg_tool_latency_ms: 420.0,
+    calls_trend: [{ label: "Aug 1", calls: 78 }],
+    funnel: [
+      { label: "Calls received", value: 1248 },
+      { label: "Answered", value: 1211 },
+      { label: "Bookings", value: 214 },
+    ],
+  };
+
+  it("maps business KPIs and revenue to INR", () => {
+    const out = mapRealAnalytics(real);
+    expect(out.business.kpis).toHaveLength(4);
+    expect(out.business.kpis[0]!.value).toBe("1248");
+    expect(out.business.kpis[3]!.value).toBe("₹4,200");
+    expect(out.business.callsTrend[0]!.value).toBe(78);
+    expect(out.business.funnel).toHaveLength(3);
+    expect(out.business.byIntent).toEqual([]);
+  });
+
+  it("maps operational quality metrics and empty AI-quality series", () => {
+    const out = mapRealAnalytics(real);
+    expect(out.quality.kpis).toHaveLength(2);
+    expect(out.quality.kpis[0]!.value).toBe("3");
+    expect(out.quality.accuracyTrend).toEqual([]);
+    expect(out.quality.resolution).toEqual([]);
+  });
+});
+
+describe("mapAppointmentStatus", () => {
+  it("maps backend statuses", () => {
+    expect(mapAppointmentStatus("CONFIRMED")).toBe("confirmed");
+    expect(mapAppointmentStatus("CANCELLED")).toBe("cancelled");
+    expect(mapAppointmentStatus("RESCHEDULED")).toBe("rescheduled");
+    expect(mapAppointmentStatus("SOMETHING")).toBe("confirmed");
+  });
+});
+
+describe("mapRealAppointment", () => {
+  it("maps an enriched appointment", () => {
+    const out = mapRealAppointment({
+      id: "26d21885-3e89-41b0-90ca-b3e95bd70110",
+      status: "CONFIRMED",
+      start_at: "2026-08-31T05:00:00Z",
+      end_at: "2026-08-31T05:30:00Z",
+      customer_name: "Sarah Johnson",
+      service_name: "General Checkup",
+      doctor_name: "Dr Mehta",
+      booked_by: "ai",
+      confirmation_status: "sent",
+    });
+    expect(out.customerName).toBe("Sarah Johnson");
+    expect(out.type).toBe("General Checkup");
+    expect(out.doctor).toBe("Dr Mehta");
+    expect(out.bookedBy).toBe("ai");
+    expect(out.status).toBe("confirmed");
+    expect(out.confirmationStatus).toBe("sent");
+  });
+});
+
+describe("mapRealCustomer", () => {
+  it("maps a customer with counts", () => {
+    const out = mapRealCustomer({
+      id: "72f7bad4-23d1-43ea-b70f-1be1c1299ac7",
+      name: "Sanjay",
+      phone_e164: "+918639388360",
+      created_at: "2026-08-20T00:00:00Z",
+      notes: null,
+      calls_count: 3,
+      appointments_count: 1,
+    });
+    expect(out.name).toBe("Sanjay");
+    expect(out.calls).toBe(3);
+    expect(out.appointments).toBe(1);
+    expect(out.value).toBe("—");
+    expect(out.tags).toEqual([]);
   });
 });

@@ -6,6 +6,8 @@ import { Check, Play, TestTube } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/api/client";
+import { env } from "@/lib/env";
+import { LiveUnavailable } from "@/components/live-unavailable";
 import type { ReceptionistConfig } from "@/lib/types";
 import { useReceptionist } from "@/components/layout/receptionist-status";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +52,8 @@ export function ReceptionistPage() {
       </div>
     );
   }
+
+  if (env.isLive) return <LiveUnavailable title="Receptionist" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

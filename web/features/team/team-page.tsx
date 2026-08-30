@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { UserPlus } from "lucide-react";
 
 import { api } from "@/lib/api/client";
+import { env } from "@/lib/env";
+import { LiveUnavailable } from "@/components/live-unavailable";
 import type { TeamMember, TeamRole } from "@/lib/types";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -29,6 +31,8 @@ export function TeamPage() {
       active = false;
     };
   }, []);
+
+  if (env.isLive) return <LiveUnavailable title="Team" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

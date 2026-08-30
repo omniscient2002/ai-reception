@@ -14,7 +14,9 @@ import {
 } from "recharts";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealAnalytics } from "@/lib/api/mappers";
+import { env } from "@/lib/env";
 import type { AnalyticsData, SeriesPoint } from "@/lib/types";
 import { MetricCard } from "@/components/ui/metric-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -120,7 +122,10 @@ export function AnalyticsPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getAnalytics().then((d) => {
+    const load = env.isLive
+      ? () => realApi.getAnalytics().then(mapRealAnalytics)
+      : () => api.getAnalytics();
+    load().then((d) => {
       if (active) setData(d);
     });
     return () => {
@@ -188,14 +193,16 @@ export function AnalyticsPage() {
             </Card>
           </div>
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Calls by intent</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <BarSeries data={data.business.byIntent} color="hsl(var(--primary) / 0.85)" />
-            </CardContent>
-          </Card>
+          {data.business.byIntent.length > 0 && (
+            <Card>
+              <CardHeader>
+                <CardTitle>Calls by intent</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <BarSeries data={data.business.byIntent} color="hsl(var(--primary) / 0.85)" />
+              </CardContent>
+            </Card>
+          )}
         </TabsContent>
 
         <TabsContent value="quality" className="mt-0 space-y-4 pt-4">
@@ -205,18 +212,32 @@ export function AnalyticsPage() {
             ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+          {data.quality.accuracyTrend.length === 0 &&
+          data.quality.resolution.length === 0 ? (
             <Card>
-              <CardHeader>
-                <CardTitle>Answer accuracy</CardTitle>
-                <p className="text-xs text-muted-foreground">Last 14 days · %</p>
-              </CardHeader>
-              <CardContent>
-                <TrendChart data={data.quality.accuracyTrend} />
+              <CardContent className="py-10 text-center">
+                <p className="text-[13px] font-medium text-foreground">
+                  AI quality analytics aren&apos;t available yet
+                </p>
+                <p className="mt-1 text-[12px] text-muted-foreground">
+                  Accuracy, resolution and latency tracking is coming to the backend.
+                </p>
               </CardContent>
             </Card>
-            <Card>
-              <CardHeader>
+          ) : (
+            <>
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Answer accuracy</CardTitle>
+                  <p className="text-xs text-muted-foreground">Last 14 days · %</p>
+                </CardHeader>
+                <CardContent>
+                  <TrendChart data={data.quality.accuracyTrend} />
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader>
                 <CardTitle>Response latency</CardTitle>
                 <p className="text-xs text-muted-foreground">Last 14 days · seconds</p>
               </CardHeader>
@@ -256,6 +277,8 @@ export function AnalyticsPage() {
               </div>
             </CardContent>
           </Card>
+            </>
+          )}
         </TabsContent>
       </Tabs>
     </div>

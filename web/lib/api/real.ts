@@ -1,5 +1,6 @@
 import { request } from "./http";
 import {
+  RealAnalyticsSchema,
   RealAppointmentSchema,
   RealCallDetailSchema,
   RealCallSchema,
@@ -10,6 +11,7 @@ import {
   RealUsageSummarySchema,
   listSchema,
   parseOrThrow,
+  type RealAnalytics,
   type RealAppointment,
   type RealCall,
   type RealCallDetail,
@@ -76,6 +78,11 @@ export const realApi = {
   async listLiveCalls(): Promise<ListResult<RealLiveCall>> {
     const data = await request<unknown>(`${BASE}/live`);
     return parseOrThrow(listSchema(RealLiveCallSchema), data);
+  },
+
+  async getAnalytics(): Promise<RealAnalytics> {
+    const data = await request<unknown>(`${BASE}/analytics/summary`);
+    return parseOrThrow(RealAnalyticsSchema, data);
   },
 
   async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {

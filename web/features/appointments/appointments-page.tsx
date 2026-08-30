@@ -4,7 +4,9 @@ import * as React from "react";
 import { ChevronLeft, ChevronRight, Sparkles } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealAppointment } from "@/lib/api/mappers";
+import { env } from "@/lib/env";
 import type { Appointment, AppointmentStatus } from "@/lib/types";
 import { formatTime } from "@/lib/format";
 import {
@@ -144,7 +146,10 @@ export function AppointmentsPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getAppointments().then((a) => {
+    const load = env.isLive
+      ? () => realApi.listAppointments().then((r) => r.items.map(mapRealAppointment))
+      : () => api.getAppointments();
+    load().then((a) => {
       if (active) setAppointments(a);
     });
     return () => {

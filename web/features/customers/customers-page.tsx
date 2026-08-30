@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealCustomer } from "@/lib/api/mappers";
+import { env } from "@/lib/env";
 import type { Customer, CustomerStatus, CustomerActivity } from "@/lib/types";
 import { formatPhone, formatRelative } from "@/lib/format";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -164,7 +166,10 @@ export function CustomersPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getCustomers().then((c) => {
+    const load = env.isLive
+      ? () => realApi.listCustomers().then((r) => r.items.map(mapRealCustomer))
+      : () => api.getCustomers();
+    load().then((c) => {
       if (active) setCustomers(c);
     });
     return () => {
@@ -282,7 +287,7 @@ export function CustomersPage() {
                       {meta.label}
                     </span>
                     <span className="hidden w-24 text-right text-[12px] text-muted-foreground lg:block">
-                      {formatRelative(c.lastContact)}
+                      {c.lastContact ? formatRelative(c.lastContact) : "—"}
                     </span>
                   </div>
                 </button>

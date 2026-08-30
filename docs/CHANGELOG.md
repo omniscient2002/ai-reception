@@ -5,6 +5,27 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Analytics read model + customers/appointments enrichment + demo hygiene
+
+Completes the Phase-2 core backend integration: every backend-backed screen now serves real data.
+
+- **Analytics (VERIFIED)** — `GET /v1/admin/analytics/summary` (`routes/analytics.py`): calls/
+  appointments totals + deltas, conversion, revenue (₹ from service prices), failed actions, avg
+  tool latency, 30-day calls trend, funnel — under RLS. `tests/api/test_analytics.py` (3).
+- **Customers + Appointments enrichment (VERIFIED)** — `/v1/admin/customers` now returns
+  `created_at`, `notes`, `calls_count`, `appointments_count` (correlated subqueries);
+  `/v1/admin/appointments` returns `customer_name`/`service_name`/`doctor_name` (joins), `booked_by`
+  (from `source`), `confirmation_status`. `tests/api/test_customers_appointments.py` (2).
+- **Frontend (VERIFIED)** — `mapRealAnalytics`/`mapRealAppointment`/`mapRealCustomer`; Analytics,
+  Customers and Appointments pages fetch real data in live mode. Mock-only screens (Inbox, Knowledge,
+  Receptionist, Automations, Integrations, Phone numbers, Team, Billing, Settings) now render an
+  explicit "not backed by the API yet" state in live mode instead of silently showing mock data.
+- **Demo-data hygiene (VERIFIED)** — `scripts/cleanup_stuck_calls.py` (`make cleanup-calls`)
+  transitions stale non-terminal calls (>6h) to `FAILED`/`ENDED`. Ran against the demo DB: 99 stuck
+  `RINGING` calls closed; `/v1/admin/live` dropped 102 → 3, answer-rate no longer misleading.
+- **Tests (VERIFIED)** — `tests/api` 46 passed; vitest 41 passed; `ruff` + `mypy --strict` clean;
+  frontend `lint`/`typecheck`/`build` clean.
+
 ## 2026-08-30 — Live read model (`GET /v1/admin/live`)
 
 - **Backend (VERIFIED)** — `src/receptionist/api/routes/live.py`: live calls (status not ended) with

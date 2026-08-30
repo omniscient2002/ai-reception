@@ -5,6 +5,7 @@ up:            ; docker compose up -d postgres redis
 down:          ; docker compose down
 migrate:       ; PYTHONPATH=src $(PYTHON) -m alembic -c db/alembic.ini upgrade head
 seed:          ; PYTHONPATH=src $(PYTHON) scripts/seed_demo.py
+cleanup-calls: ; PYTHONPATH=src $(PYTHON) scripts/cleanup_stuck_calls.py
 test:          ; PYTHONPATH=src $(PYTHON) -m pytest -q
 test-unit:     ; PYTHONPATH=src $(PYTHON) -m pytest -q tests/unit
 test-db:       ; PYTHONPATH=src $(PYTHON) -m pytest -q tests/db

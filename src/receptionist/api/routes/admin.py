@@ -25,9 +25,11 @@ from receptionist.infrastructure.db.models import (
     AppointmentEvent,
     Call,
     Customer,
+    Doctor,
     DsrRequest,
     Message,
     OutboxEvent,
+    Service,
     ToolExecution,
     UsageRecord,
 )
@@ -64,8 +66,34 @@ async def list_appointments(
 ) -> dict[str, object]:
     ctx = _authorize(caller, APPOINTMENT_READ)
     async with rls_uow_factory(ctx.tenant_id) as tx:
-        rows = (await tx.session.execute(select(Appointment).order_by(Appointment.start_at.desc()).limit(limit))).scalars().all()
-        return {"items": [{"id": str(a.id), "status": a.status, "start_at": a.start_at, "end_at": a.end_at, "confirmation_code": a.confirmation_code} for a in rows]}
+        rows = (await tx.session.execute(
+            select(
+                Appointment,
+                Customer.full_name.label("customer_name"),
+                Service.name.label("service_name"),
+                Doctor.full_name.label("doctor_name"),
+            )
+            .join(Customer, Customer.id == Appointment.customer_id)
+            .join(Service, Service.id == Appointment.service_id)
+            .join(Doctor, Doctor.id == Appointment.doctor_id)
+            .order_by(Appointment.start_at.desc())
+            .limit(limit)
+        )).all()
+        return {"items": [
+            {
+                "id": str(a.id),
+                "status": a.status,
+                "start_at": a.start_at.isoformat() if a.start_at else None,
+                "end_at": a.end_at.isoformat() if a.end_at else None,
+                "confirmation_code": a.confirmation_code,
+                "customer_name": customer_name,
+                "service_name": service_name,
+                "doctor_name": doctor_name,
+                "booked_by": "ai" if a.source == "ai_call" else "manual",
+                "confirmation_status": "sent" if a.confirmation_code else "pending",
+            }
+            for a, customer_name, service_name, doctor_name in rows
+        ]}
 
 
 @router.get("/appointments/{appointment_id}")
@@ -140,12 +168,35 @@ async def get_call(call_id: uuid.UUID, caller: CallerContext = Depends(authentic
 @router.get("/customers")
 async def search_customers(caller: CallerContext = Depends(authenticate_request), phone: str = "") -> dict[str, object]:
     ctx = _authorize(caller, CUSTOMER_READ)
+    calls_count = (
+        select(func.count())
+        .select_from(Call)
+        .where(Call.caller_phone_e164 == Customer.phone_e164)
+        .scalar_subquery()
+    )
+    appts_count = (
+        select(func.count())
+        .select_from(Appointment)
+        .where(Appointment.customer_id == Customer.id)
+        .scalar_subquery()
+    )
     async with rls_uow_factory(ctx.tenant_id) as tx:
-        stmt = select(Customer)
+        stmt = select(Customer, calls_count.label("calls_count"), appts_count.label("appointments_count"))
         if phone:
             stmt = stmt.where(Customer.phone_e164 == phone)
-        rows = (await tx.session.execute(stmt.limit(100))).scalars().all()
-        return {"items": [{"id": str(c.id), "name": c.full_name, "phone_e164": c.phone_e164} for c in rows]}
+        rows = (await tx.session.execute(stmt.limit(100))).all()
+        return {"items": [
+            {
+                "id": str(c.id),
+                "name": c.full_name,
+                "phone_e164": c.phone_e164,
+                "created_at": c.created_at.isoformat() if c.created_at else None,
+                "notes": c.notes,
+                "calls_count": calls,
+                "appointments_count": appts,
+            }
+            for c, calls, appts in rows
+        ]}
 
 
 @router.get("/usage/summary")

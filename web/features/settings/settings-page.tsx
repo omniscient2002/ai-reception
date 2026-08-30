@@ -3,6 +3,8 @@
 import * as React from "react";
 
 import { api } from "@/lib/api/client";
+import { env } from "@/lib/env";
+import { LiveUnavailable } from "@/components/live-unavailable";
 import type { SettingsData } from "@/lib/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -44,6 +46,8 @@ export function SettingsPage() {
       </div>
     );
   }
+
+  if (env.isLive) return <LiveUnavailable title="Settings" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">
