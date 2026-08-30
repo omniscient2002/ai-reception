@@ -14,6 +14,7 @@ import {
   RealOverviewSchema,
   RealPhoneNumberSchema,
   RealReceptionistConfigSchema,
+  RealReceptionistVersionSchema,
   RealSettingsSchema,
   RealTeamMemberSchema,
   RealToolExecutionSchema,
@@ -34,6 +35,7 @@ import {
   type RealOverview,
   type RealPhoneNumber,
   type RealReceptionistConfig,
+  type RealReceptionistVersion,
   type RealSettings,
   type RealTeamMember,
   type RealToolExecution,
@@ -146,6 +148,32 @@ export const realApi = {
   async getReceptionistConfig(): Promise<RealReceptionistConfig> {
     const data = await request<unknown>(`${BASE}/receptionist`);
     return parseOrThrow(RealReceptionistConfigSchema, data);
+  },
+
+  async listReceptionistVersions(): Promise<ListResult<RealReceptionistVersion>> {
+    const data = await request<unknown>(`${BASE}/receptionist/versions`);
+    return parseOrThrow(listSchema(RealReceptionistVersionSchema), data);
+  },
+
+  async saveReceptionistDraft(config: unknown): Promise<RealReceptionistVersion> {
+    const data = await request<unknown>(`${BASE}/receptionist/draft`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ config }),
+    });
+    return parseOrThrow(RealReceptionistVersionSchema, data);
+  },
+
+  async publishReceptionist(): Promise<RealReceptionistVersion> {
+    const data = await request<unknown>(`${BASE}/receptionist/publish`, { method: "POST" });
+    return parseOrThrow(RealReceptionistVersionSchema, data);
+  },
+
+  async rollbackReceptionist(versionId: string): Promise<RealReceptionistVersion> {
+    const data = await request<unknown>(`${BASE}/receptionist/versions/${versionId}/rollback`, {
+      method: "POST",
+    });
+    return parseOrThrow(RealReceptionistVersionSchema, data);
   },
 
   async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {

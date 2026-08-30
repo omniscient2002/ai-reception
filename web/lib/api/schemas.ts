@@ -173,6 +173,16 @@ export const RealReceptionistConfigSchema = z.object({
 });
 export type RealReceptionistConfig = z.infer<typeof RealReceptionistConfigSchema>;
 
+export const RealReceptionistVersionSchema = z.object({
+  id: Uuid,
+  status: z.string(),
+  config: z.unknown(),
+  created_by: z.string().nullable().optional(),
+  created_at: z.string().nullable().optional(),
+  published_at: z.string().nullable().optional(),
+});
+export type RealReceptionistVersion = z.infer<typeof RealReceptionistVersionSchema>;
+
 export const RealAnalyticsSchema = z.object({
   period_days: z.number(),
   calls_total: z.number(),

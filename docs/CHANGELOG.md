@@ -5,6 +5,25 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-31 — Receptionist versioning (Slice 1)
+
+- **Migration 0012 (VERIFIED)** — `receptionist_versions` (tenant-scoped, RLS + `FORCE`, partial
+  unique indexes for one DRAFT and one PUBLISHED per tenant).
+- **Domain (VERIFIED)** — `application/receptionist_version_service.py`: save-draft (upsert),
+  publish (archive current → new immutable PUBLISHED), rollback (archive → republish a past
+  snapshot), with a minimal validation gate. Snapshot JSON model.
+- **API (VERIFIED)** — `routes/receptionist.py`: `GET /versions`, `GET /versions/{id}`,
+  `PUT /draft`, `POST /publish`, `POST /versions/{id}/rollback`, gated by `policy:publish`.
+- **Frontend (VERIFIED)** — versioning schema + `realApi` methods; Receptionist page gains
+  Save-draft / Publish buttons + a version-history card with rollback (live mode).
+- **Tests (VERIFIED)** — `tests/api/test_receptionist_versions.py` (4) incl. draft→publish→rollback
+  and tenant isolation; full `tests/api` 63 passed; `ruff` + `mypy --strict` clean; vitest 48 passed;
+  lint/typecheck/build clean. Live curl: save→publish→versions [PUBLISHED, DRAFT].
+- **Fix** — raised test-only `admin_rate_limit_per_minute` (suite exceeds prod 60/min across tests).
+
+Known limitation: publishing creates an immutable versioned snapshot but does not yet apply it back
+to the runtime `Agent`/`BusinessHour`/`Service` (apply step is a later slice).
+
 ## 2026-08-30 — Workspace read models (Phase F) + `/me`
 
 - **Backend (VERIFIED)** — `src/receptionist/api/routes/workspace.py`: `GET /v1/admin/me`

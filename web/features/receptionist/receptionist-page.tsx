@@ -2,13 +2,15 @@
 
 import * as React from "react";
 import { toast } from "sonner";
-import { Check, Play, TestTube } from "lucide-react";
+import { Check, Clock, Loader2, Play, RotateCcw, Save, TestTube } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { api, realApi } from "@/lib/api/client";
 import { mapRealReceptionistConfig } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
+import type { RealReceptionistVersion } from "@/lib/api/schemas";
 import type { ReceptionistConfig } from "@/lib/types";
+import { formatRelative } from "@/lib/format";
 import { useReceptionist } from "@/components/layout/receptionist-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,10 +21,19 @@ import { Switch } from "@/components/ui/switch";
 import { Separator } from "@/components/ui/separator";
 import { TestExperience } from "./test-experience";
 
+const versionBadge: Record<string, { label: string; badge: "success" | "warning" | "muted" }> = {
+  DRAFT: { label: "Draft", badge: "warning" },
+  PUBLISHED: { label: "Live", badge: "success" },
+  ARCHIVED: { label: "Archived", badge: "muted" },
+};
+
 export function ReceptionistPage() {
   const [config, setConfig] = React.useState<ReceptionistConfig | null>(null);
   const [skills, setSkills] = React.useState<Record<string, boolean>>({});
   const [languages, setLanguages] = React.useState<Record<string, boolean>>({});
+  const [versions, setVersions] = React.useState<RealReceptionistVersion[] | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [publishing, setPublishing] = React.useState(false);
   const [testOpen, setTestOpen] = React.useState(false);
   const { status } = useReceptionist();
 
@@ -42,6 +53,67 @@ export function ReceptionistPage() {
       active = false;
     };
   }, []);
+
+  const refreshVersions = React.useCallback(async () => {
+    const r = await realApi.listReceptionistVersions();
+    setVersions(r.items);
+  }, []);
+
+  React.useEffect(() => {
+    if (!env.isLive) return;
+    let active = true;
+    realApi.listReceptionistVersions().then((r) => {
+      if (active) setVersions(r.items);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const buildConfig = React.useCallback((): ReceptionistConfig => {
+    if (!config) return config as unknown as ReceptionistConfig;
+    return {
+      ...config,
+      skills: config.skills.map((s) => ({ ...s, enabled: skills[s.id] ?? s.enabled })),
+      languages: config.languages.map((l) => ({ ...l, enabled: languages[l.code] ?? l.enabled })),
+    };
+  }, [config, skills, languages]);
+
+  const saveDraft = async () => {
+    setSaving(true);
+    try {
+      await realApi.saveReceptionistDraft(buildConfig());
+      await refreshVersions();
+      toast.success("Draft saved");
+    } catch {
+      toast.error("Couldn't save draft");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const publish = async () => {
+    setPublishing(true);
+    try {
+      await realApi.publishReceptionist();
+      await refreshVersions();
+      toast.success("Receptionist published");
+    } catch {
+      toast.error("Couldn't publish");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
+  const rollback = async (id: string) => {
+    try {
+      await realApi.rollbackReceptionist(id);
+      await refreshVersions();
+      toast.success("Rolled back");
+    } catch {
+      toast.error("Couldn't roll back");
+    }
+  };
 
   if (!config) {
     return (
@@ -73,9 +145,23 @@ export function ReceptionistPage() {
             </p>
           </div>
         </div>
-        <Button className="gap-1.5" onClick={() => setTestOpen(true)}>
-          <TestTube className="size-4" /> Test receptionist
-        </Button>
+        <div className="flex items-center gap-2">
+          {env.isLive && (
+            <>
+              <Button variant="outline" className="gap-1.5" onClick={saveDraft} disabled={saving}>
+                {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
+                Save draft
+              </Button>
+              <Button className="gap-1.5" onClick={publish} disabled={publishing}>
+                {publishing ? <Loader2 className="size-4 animate-spin" /> : <Check className="size-4" />}
+                Publish
+              </Button>
+            </>
+          )}
+          <Button variant="secondary" className="gap-1.5" onClick={() => setTestOpen(true)}>
+            <TestTube className="size-4" /> Test receptionist
+          </Button>
+        </div>
       </div>
 
       <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -241,6 +327,53 @@ export function ReceptionistPage() {
           </CardContent>
         </Card>
       </div>
+
+      {env.isLive && (
+        <Card className="mt-4">
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>Version history</CardTitle>
+              <p className="text-xs text-muted-foreground">
+                Drafts, the live version, and past published versions.
+              </p>
+            </div>
+            <Clock className="size-4 text-muted-foreground" />
+          </CardHeader>
+          <CardContent>
+            {!versions ? (
+              <Skeleton className="h-[48px] rounded-lg" />
+            ) : versions.length === 0 ? (
+              <p className="py-4 text-center text-[13px] text-muted-foreground">
+                No versions yet — save a draft to get started.
+              </p>
+            ) : (
+              <div className="divide-y divide-border">
+                {versions.map((v) => {
+                  const meta = versionBadge[v.status] ?? versionBadge.DRAFT;
+                  return (
+                    <div key={v.id} className="flex items-center gap-3 py-2">
+                      <Badge variant={meta.badge}>{meta.label}</Badge>
+                      <span className="flex-1 text-[13px] text-muted-foreground">
+                        {v.created_at ? formatRelative(v.created_at) : "—"}
+                      </span>
+                      {v.status !== "DRAFT" && (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-7 gap-1.5 text-muted-foreground"
+                          onClick={() => rollback(v.id)}
+                        >
+                          <RotateCcw className="size-3.5" /> Rollback
+                        </Button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       <TestExperience open={testOpen} onOpenChange={setTestOpen} />
     </div>

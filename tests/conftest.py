@@ -144,6 +144,11 @@ def settings(postgres_container, redis_container):
     db_url = postgres_container.get_connection_url().replace("postgresql+psycopg2", "postgresql+asyncpg")
     settings.database_url = db_url
     settings.redis_url = f"redis://{redis_container.get_container_host_ip()}:{redis_container.get_exposed_port(6379)}/0"
+    # The whole suite runs against one Redis in a short window; the production
+    # admin rate limit (60/min) is legitimately exceeded across many tests, so
+    # raise it for the test environment only.
+    settings.admin_rate_limit_per_minute = 100_000
+    settings.webhook_rate_limit_per_minute = 100_000
     return settings
 
 @pytest.fixture(scope="session")
