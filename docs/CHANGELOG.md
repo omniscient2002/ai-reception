@@ -5,6 +5,17 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Inbox read model + PRC-1 readiness report
+
+- **Inbox backend (VERIFIED)** — `GET /v1/admin/conversations` (+ `/{id}` detail with messages +
+  call transcript) over the existing `Conversation`/`Message`/`Call`/`Customer` models, RLS-scoped.
+  `tests/api/test_inbox.py` (5); full `tests/api` 51 passed; `ruff` + `mypy --strict` clean.
+- **Frontend (VERIFIED)** — `RealConversationSchema`/`RealConversationDetailSchema`,
+  `mapRealConversation(Detail)`; Inbox page serves real conversations in live mode (list + lazy
+  detail). Vitest 43 passed; `lint`/`typecheck`/`build` clean.
+- **Report** — `docs/architecture/19-production-readiness.md`: honest PASS/PARTIAL/FAIL matrix with
+  evidence + ranked remaining work.
+
 ## 2026-08-30 — Analytics read model + customers/appointments enrichment + demo hygiene
 
 Completes the Phase-2 core backend integration: every backend-backed screen now serves real data.

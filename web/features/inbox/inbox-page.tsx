@@ -4,9 +4,9 @@ import * as React from "react";
 import { MessageCircle, MessageSquare, Voicemail, Send } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealConversation, mapRealConversationDetail, mapRealCustomer } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { Channel, Conversation, Customer } from "@/lib/types";
 import { formatPhone, formatRelative, formatTime } from "@/lib/format";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -38,24 +38,45 @@ const filters: { key: FilterKey; label: string }[] = [
 export function InboxPage() {
   const [conversations, setConversations] = React.useState<Conversation[] | null>(null);
   const [customers, setCustomers] = React.useState<Customer[]>([]);
+  const [detail, setDetail] = React.useState<Conversation | null>(null);
   const [filter, setFilter] = React.useState<FilterKey>("all");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     let active = true;
-    api.getConversations().then((c) => {
+    const load = env.isLive
+      ? () => realApi.listConversations().then((r) => r.items.map(mapRealConversation))
+      : () => api.getConversations();
+    load().then((c) => {
       if (active) {
         setConversations(c);
         setSelectedId((prev) => prev ?? c[0]?.id ?? null);
       }
     });
-    api.getCustomers().then((c) => {
+    const loadCustomers = env.isLive
+      ? () => realApi.listCustomers().then((r) => r.items.map(mapRealCustomer))
+      : () => api.getCustomers();
+    loadCustomers().then((c) => {
       if (active) setCustomers(c);
     });
     return () => {
       active = false;
     };
   }, []);
+
+  React.useEffect(() => {
+    if (!env.isLive || !selectedId) return;
+    let active = true;
+    realApi
+      .getConversation(selectedId)
+      .then(mapRealConversationDetail)
+      .then((d) => {
+        if (active) setDetail(d);
+      });
+    return () => {
+      active = false;
+    };
+  }, [selectedId]);
 
   const filtered = React.useMemo(() => {
     if (!conversations) return null;
@@ -64,12 +85,14 @@ export function InboxPage() {
     return conversations.filter((c) => c.status === filter);
   }, [conversations, filter]);
 
-  const selected = conversations?.find((c) => c.id === selectedId) ?? null;
+  const selected = env.isLive
+    ? detail && detail.id === selectedId
+      ? detail
+      : null
+    : conversations?.find((c) => c.id === selectedId) ?? null;
   const selectedCustomer = selected
     ? customers.find((c) => c.name === selected.customerName)
     : undefined;
-
-  if (env.isLive) return <LiveUnavailable title="Inbox" />;
 
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0">

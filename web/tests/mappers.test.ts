@@ -7,6 +7,8 @@ import {
   mapRealAppointment,
   mapRealCall,
   mapRealCallDetail,
+  mapRealConversation,
+  mapRealConversationDetail,
   mapRealCustomer,
   mapRealLiveCall,
   mapRealOverview,
@@ -211,5 +213,36 @@ describe("mapRealCustomer", () => {
     expect(out.appointments).toBe(1);
     expect(out.value).toBe("—");
     expect(out.tags).toEqual([]);
+  });
+});
+
+describe("mapRealConversation", () => {
+  it("maps a conversation list item", () => {
+    const out = mapRealConversation({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      customer_name: "Sarah Johnson",
+      customer_phone: "+919845011223",
+      channel: "phone",
+      status: "resolved",
+    });
+    expect(out.customerName).toBe("Sarah Johnson");
+    expect(out.channel).toBe("sms");
+    expect(out.status).toBe("resolved");
+    expect(out.messages).toEqual([]);
+  });
+
+  it("maps a detail with messages and transcript", () => {
+    const out = mapRealConversationDetail({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      customer_name: "Sarah Johnson",
+      channel: "phone",
+      status: "resolved",
+      transcript: "AI: hi",
+      messages: [
+        { id: "b1300229-0512-4423-89bc-3d121b000001", direction: "outbound", body: "Confirmed", channel: "sms", created_at: "2026-08-30T00:00:00Z" },
+      ],
+    });
+    expect(out.messages).toHaveLength(2);
+    expect(out.messages[0]!.body).toBe("AI: hi");
   });
 });

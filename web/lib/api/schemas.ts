@@ -63,6 +63,32 @@ export const RealLiveCallSchema = z.object({
 });
 export type RealLiveCall = z.infer<typeof RealLiveCallSchema>;
 
+export const RealConversationSchema = z.object({
+  id: Uuid,
+  customer_name: z.string().nullable().optional(),
+  customer_phone: z.string().nullable().optional(),
+  channel: z.string(),
+  state: z.string().nullable().optional(),
+  started_at: z.string().nullable().optional(),
+  ended_at: z.string().nullable().optional(),
+  status: z.string().nullable().optional(),
+});
+export type RealConversation = z.infer<typeof RealConversationSchema>;
+
+export const RealMessageSchema = z.object({
+  id: Uuid,
+  direction: z.string(),
+  body: z.string().nullable().optional(),
+  channel: z.string(),
+  created_at: z.string().nullable().optional(),
+});
+
+export const RealConversationDetailSchema = RealConversationSchema.extend({
+  transcript: z.string().nullable().optional(),
+  messages: z.array(RealMessageSchema),
+});
+export type RealConversationDetail = z.infer<typeof RealConversationDetailSchema>;
+
 export const RealAnalyticsSchema = z.object({
   period_days: z.number(),
   calls_total: z.number(),

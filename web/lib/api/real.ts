@@ -4,6 +4,8 @@ import {
   RealAppointmentSchema,
   RealCallDetailSchema,
   RealCallSchema,
+  RealConversationDetailSchema,
+  RealConversationSchema,
   RealCustomerSchema,
   RealLiveCallSchema,
   RealOverviewSchema,
@@ -15,6 +17,8 @@ import {
   type RealAppointment,
   type RealCall,
   type RealCallDetail,
+  type RealConversation,
+  type RealConversationDetail,
   type RealCustomer,
   type RealLiveCall,
   type RealOverview,
@@ -83,6 +87,16 @@ export const realApi = {
   async getAnalytics(): Promise<RealAnalytics> {
     const data = await request<unknown>(`${BASE}/analytics/summary`);
     return parseOrThrow(RealAnalyticsSchema, data);
+  },
+
+  async listConversations(): Promise<ListResult<RealConversation>> {
+    const data = await request<unknown>(`${BASE}/conversations`);
+    return parseOrThrow(listSchema(RealConversationSchema), data);
+  },
+
+  async getConversation(id: string): Promise<RealConversationDetail> {
+    const data = await request<unknown>(`${BASE}/conversations/${id}`);
+    return parseOrThrow(RealConversationDetailSchema, data);
   },
 
   async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {

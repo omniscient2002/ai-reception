@@ -10,6 +10,9 @@ import type {
   Appointment,
   AppointmentStatus,
   Customer,
+  Conversation,
+  Channel,
+  InboxMessage,
 } from "@/lib/types";
 import { formatInr } from "@/lib/format";
 import type {
@@ -17,6 +20,8 @@ import type {
   RealAppointment,
   RealCall,
   RealCallDetail,
+  RealConversation,
+  RealConversationDetail,
   RealCustomer,
   RealLiveCall,
   RealOverview,
@@ -251,4 +256,44 @@ export function mapRealCustomer(real: RealCustomer): Customer {
     followUps: [],
     activity: [],
   };
+}
+
+function mapChannel(channel: string): Channel {
+  if (channel === "whatsapp") return "whatsapp";
+  if (channel === "voicemail") return "voicemail";
+  return "sms";
+}
+
+export function mapRealConversation(real: RealConversation): Conversation {
+  return {
+    id: real.id,
+    customerName: real.customer_name ?? "Unknown",
+    phone: real.customer_phone ?? "",
+    channel: mapChannel(real.channel),
+    status: real.status === "resolved" ? "resolved" : "open",
+    unread: false,
+    lastAt: real.ended_at ?? real.started_at ?? "",
+    preview: "",
+    messages: [],
+  };
+}
+
+export function mapRealConversationDetail(real: RealConversationDetail): Conversation {
+  const conversation = mapRealConversation(real);
+  const messages: InboxMessage[] = real.messages.map((m) => ({
+    id: m.id,
+    from: m.direction === "inbound" ? "customer" : "business",
+    body: m.body ?? "",
+    at: m.created_at ?? "",
+  }));
+  if (real.transcript) {
+    messages.unshift({
+      id: `${real.id}-transcript`,
+      from: "business",
+      body: real.transcript,
+      at: real.started_at ?? "",
+    });
+  }
+  conversation.messages = messages;
+  return conversation;
 }
