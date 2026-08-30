@@ -13,18 +13,31 @@ import type {
   Conversation,
   Channel,
   InboxMessage,
+  TeamMember,
+  TeamRole,
+  PhoneNumber,
+  BillingData,
+  SettingsData,
+  Integration,
+  ReceptionistConfig,
 } from "@/lib/types";
 import { formatInr } from "@/lib/format";
 import type {
   RealAnalytics,
   RealAppointment,
+  RealBilling,
   RealCall,
   RealCallDetail,
   RealConversation,
   RealConversationDetail,
   RealCustomer,
+  RealIntegration,
   RealLiveCall,
   RealOverview,
+  RealPhoneNumber,
+  RealReceptionistConfig,
+  RealSettings,
+  RealTeamMember,
 } from "./schemas";
 
 function pct(value: number | null): string {
@@ -296,4 +309,108 @@ export function mapRealConversationDetail(real: RealConversationDetail): Convers
   }
   conversation.messages = messages;
   return conversation;
+}
+
+const LANG_LABELS: Record<string, string> = {
+  "en-IN": "English",
+  en: "English",
+  hi: "Hindi",
+  ta: "Tamil",
+  te: "Telugu",
+  kn: "Kannada",
+  mr: "Marathi",
+  bn: "Bengali",
+};
+
+function langLabel(code: string): string {
+  return LANG_LABELS[code] ?? code;
+}
+
+export function mapRealTeamMember(real: RealTeamMember): TeamMember {
+  return {
+    id: real.id,
+    name: real.name,
+    email: real.email ?? "",
+    role: real.role as TeamRole,
+    status: real.status === "active" ? "active" : "invited",
+    lastActive: "",
+  };
+}
+
+export function mapRealPhoneNumber(real: RealPhoneNumber): PhoneNumber {
+  const status = real.status === "pending" ? "pending" : real.status === "failed" ? "failed" : "active";
+  return {
+    id: real.id,
+    number: real.number,
+    business: real.business ?? "Unassigned",
+    status,
+    source: real.provider,
+  };
+}
+
+export function mapRealBilling(real: RealBilling): BillingData {
+  return {
+    plan: real.plan.charAt(0).toUpperCase() + real.plan.slice(1),
+    price: "—",
+    billingCycle: "per month",
+    minutesUsed: Math.round(real.minutes_used),
+    minutesIncluded: 0,
+    messagesUsed: 0,
+    messagesIncluded: 0,
+    invoices: real.invoices.map((inv) => ({
+      id: inv.id,
+      date: inv.issued_at ?? "",
+      amount: formatInr(Math.round(inv.amount_paise / 100)),
+      status: inv.status === "paid" ? "paid" : inv.status === "overdue" ? "overdue" : "open",
+    })),
+  };
+}
+
+export function mapRealSettings(real: RealSettings): SettingsData {
+  return {
+    businessName: real.business_name ?? real.tenant_name ?? "",
+    address: "",
+    timezone: real.timezone ?? "Asia/Kolkata",
+    currency: real.currency ?? "INR",
+    email: "",
+    phone: real.phone ?? "",
+    notifications: [],
+  };
+}
+
+export function mapRealIntegration(real: RealIntegration): Integration {
+  return {
+    id: real.id,
+    name: real.provider.charAt(0).toUpperCase() + real.provider.slice(1),
+    description: real.calendar_id,
+    category: "calendar",
+    connected: real.status === "active",
+    icon: "calendar",
+    lastSync: real.conflict_mode,
+  };
+}
+
+export function mapRealReceptionistConfig(real: RealReceptionistConfig): ReceptionistConfig {
+  return {
+    name: real.name,
+    status: real.status === "active" ? "live" : "offline",
+    personality: real.persona ? [real.persona] : ["Friendly"],
+    voice: { id: "default", name: "Default", language: "Indian English", gender: "female" },
+    languages: real.languages.map((code) => ({ code, label: langLabel(code), enabled: true })),
+    skills: [
+      { id: "answer-questions", label: "Answer questions", enabled: true },
+      { id: "book-appointments", label: "Book appointments", enabled: true },
+      { id: "reschedule", label: "Reschedule", enabled: true },
+      { id: "take-messages", label: "Take messages", enabled: true },
+      { id: "transfer-calls", label: "Transfer calls", enabled: true },
+      { id: "capture-leads", label: "Capture leads", enabled: true },
+    ],
+    businessHours: real.business_hours.map((d) => ({
+      day: d.day,
+      open: d.open,
+      ranges: d.ranges.map((r) => ({ start: r.start, end: r.end })),
+    })),
+    transferRules: real.handoff_number ? [`Transfer to ${real.handoff_number}`] : [],
+    afterHours: { behavior: "Take a message", actions: [] },
+  };
 }

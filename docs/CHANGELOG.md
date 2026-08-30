@@ -5,6 +5,22 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Workspace read models (Phase F) + `/me`
+
+- **Backend (VERIFIED)** — `src/receptionist/api/routes/workspace.py`: `GET /v1/admin/me`
+  (role + permissions — closes the frontend RBAC gap), `/team` (User+Membership), `/phone-numbers`
+  (PhoneNumber), `/billing` (Subscription/Invoice/UsageRecord), `/settings` (Tenant/Business),
+  `/integrations` (CalendarConnection), `/receptionist` (Agent/BusinessHour/Service read model).
+  All RLS-scoped with capability checks. `tests/api/test_workspace.py` (6) — full `tests/api` 59
+  passed; `ruff` + `mypy --strict` clean.
+- **Frontend (VERIFIED)** — Zod schemas + `realApi` methods + mappers for all seven; Team, Phone
+  numbers, Billing, Settings, Integrations and Receptionist pages now serve real data in live mode
+  (removed their "not backed" gates). `TeamRole` widened to backend roles. Vitest 48 passed;
+  `lint`/`typecheck`/`build` clean; live curl confirms all seven endpoints 200.
+
+Still not backed: Knowledge (no table), Automations (no table), Receptionist **versioning/
+publish/rollback** (needs a migration), and the real receptionist **test runner**.
+
 ## 2026-08-30 — Realtime SSE (Phase B)
 
 True server-push replaces 3s polling for the Live screen.

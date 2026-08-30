@@ -4,9 +4,9 @@ import * as React from "react";
 import { toast } from "sonner";
 import { Plus } from "lucide-react";
 
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealPhoneNumber } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { PhoneNumber } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -24,15 +24,16 @@ export function PhoneNumbersPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getPhoneNumbers().then((n) => {
+    const load = env.isLive
+      ? () => realApi.listPhoneNumbers().then((r) => r.items.map(mapRealPhoneNumber))
+      : () => api.getPhoneNumbers();
+    load().then((n) => {
       if (active) setNumbers(n);
     });
     return () => {
       active = false;
     };
   }, []);
-
-  if (env.isLive) return <LiveUnavailable title="Phone numbers" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

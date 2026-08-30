@@ -4,9 +4,9 @@ import * as React from "react";
 import { toast } from "sonner";
 import { UserPlus } from "lucide-react";
 
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealTeamMember } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { TeamMember, TeamRole } from "@/lib/types";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +16,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 const roleMeta: Record<TeamRole, { label: string; badge: "default" | "secondary" | "muted" }> = {
   owner: { label: "Owner", badge: "default" },
   admin: { label: "Admin", badge: "secondary" },
+  staff: { label: "Staff", badge: "secondary" },
+  viewer: { label: "Viewer", badge: "muted" },
   member: { label: "Member", badge: "muted" },
 };
 
@@ -24,15 +26,16 @@ export function TeamPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getTeam().then((m) => {
+    const load = env.isLive
+      ? () => realApi.listTeam().then((r) => r.items.map(mapRealTeamMember))
+      : () => api.getTeam();
+    load().then((m) => {
       if (active) setMembers(m);
     });
     return () => {
       active = false;
     };
   }, []);
-
-  if (env.isLive) return <LiveUnavailable title="Team" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">
@@ -79,7 +82,7 @@ export function TeamPage() {
                   </div>
                   <Badge variant={meta.badge}>{meta.label}</Badge>
                   <span className="w-28 text-right text-[12px] text-muted-foreground">
-                    {m.status === "invited" ? "Invited" : `Active ${m.lastActive}`}
+                    {m.status === "invited" ? "Invited" : m.lastActive ? `Active ${m.lastActive}` : "Active"}
                   </span>
                 </div>
               );

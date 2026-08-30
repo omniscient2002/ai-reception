@@ -95,6 +95,84 @@ export const RealConversationDetailSchema = RealConversationSchema.extend({
 });
 export type RealConversationDetail = z.infer<typeof RealConversationDetailSchema>;
 
+export const RealMeSchema = z.object({
+  role: z.string(),
+  permissions: z.array(z.string()),
+  user_id: z.string().nullable().optional(),
+});
+export type RealMe = z.infer<typeof RealMeSchema>;
+
+export const RealTeamMemberSchema = z.object({
+  id: Uuid,
+  user_id: Uuid,
+  name: z.string(),
+  email: z.string().nullable().optional(),
+  role: z.string(),
+  status: z.string(),
+});
+export type RealTeamMember = z.infer<typeof RealTeamMemberSchema>;
+
+export const RealPhoneNumberSchema = z.object({
+  id: Uuid,
+  number: z.string(),
+  provider: z.string(),
+  status: z.string(),
+  business: z.string().nullable().optional(),
+});
+export type RealPhoneNumber = z.infer<typeof RealPhoneNumberSchema>;
+
+export const RealBillingSchema = z.object({
+  plan: z.string(),
+  status: z.string(),
+  minutes_used: z.number(),
+  invoices: z.array(
+    z.object({
+      id: Uuid,
+      amount_paise: z.number(),
+      status: z.string(),
+      issued_at: z.string().nullable().optional(),
+    }),
+  ),
+});
+export type RealBilling = z.infer<typeof RealBillingSchema>;
+
+export const RealSettingsSchema = z.object({
+  business_name: z.string().nullable().optional(),
+  tenant_name: z.string().nullable().optional(),
+  timezone: z.string().nullable().optional(),
+  phone: z.string().nullable().optional(),
+  currency: z.string().nullable().optional(),
+});
+export type RealSettings = z.infer<typeof RealSettingsSchema>;
+
+export const RealIntegrationSchema = z.object({
+  id: Uuid,
+  provider: z.string(),
+  status: z.string(),
+  calendar_id: z.string(),
+  conflict_mode: z.string(),
+});
+export type RealIntegration = z.infer<typeof RealIntegrationSchema>;
+
+export const RealReceptionistConfigSchema = z.object({
+  name: z.string(),
+  persona: z.string().nullable().optional(),
+  languages: z.array(z.string()),
+  handoff_number: z.string().nullable().optional(),
+  status: z.string(),
+  business_hours: z.array(
+    z.object({
+      day: z.string(),
+      open: z.boolean(),
+      ranges: z.array(z.object({ start: z.string(), end: z.string() })),
+    }),
+  ),
+  services: z.array(
+    z.object({ name: z.string(), duration_min: z.number(), price_paise: z.number().nullable().optional() }),
+  ),
+});
+export type RealReceptionistConfig = z.infer<typeof RealReceptionistConfigSchema>;
+
 export const RealAnalyticsSchema = z.object({
   period_days: z.number(),
   calls_total: z.number(),

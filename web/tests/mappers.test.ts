@@ -5,13 +5,18 @@ import {
   mapCallStatus,
   mapRealAnalytics,
   mapRealAppointment,
+  mapRealBilling,
   mapRealCall,
   mapRealCallDetail,
   mapRealConversation,
   mapRealConversationDetail,
   mapRealCustomer,
+  mapRealIntegration,
   mapRealLiveCall,
   mapRealOverview,
+  mapRealPhoneNumber,
+  mapRealReceptionistConfig,
+  mapRealTeamMember,
 } from "@/lib/api/mappers";
 
 describe("mapRealOverview", () => {
@@ -244,5 +249,77 @@ describe("mapRealConversation", () => {
     });
     expect(out.messages).toHaveLength(2);
     expect(out.messages[0]!.body).toBe("AI: hi");
+  });
+});
+
+describe("workspace mappers", () => {
+  it("maps a team member with role and status", () => {
+    const out = mapRealTeamMember({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      user_id: "b1300229-0512-4423-89bc-3d121b000550",
+      name: "Meera Iyer",
+      email: "meera@smilecare.in",
+      role: "admin",
+      status: "active",
+    });
+    expect(out.role).toBe("admin");
+    expect(out.status).toBe("active");
+    expect(out.name).toBe("Meera Iyer");
+  });
+
+  it("maps a phone number", () => {
+    const out = mapRealPhoneNumber({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      number: "+91 40482 17451",
+      provider: "Exotel",
+      status: "active",
+      business: "SmileCare Dental",
+    });
+    expect(out.status).toBe("active");
+    expect(out.source).toBe("Exotel");
+  });
+
+  it("maps billing with invoices to INR", () => {
+    const out = mapRealBilling({
+      plan: "growth",
+      status: "active",
+      minutes_used: 1840,
+      invoices: [{ id: "b1300229-0512-4423-89bc-3d121b000549", amount_paise: 499900, status: "paid", issued_at: "2026-08-01T00:00:00Z" }],
+    });
+    expect(out.plan).toBe("Growth");
+    expect(out.minutesUsed).toBe(1840);
+    expect(out.invoices[0]!.amount).toBe("₹4,999");
+  });
+
+  it("maps receptionist config business hours", () => {
+    const out = mapRealReceptionistConfig({
+      name: "Asha",
+      persona: "friendly receptionist",
+      languages: ["en-IN", "hi"],
+      handoff_number: null,
+      status: "active",
+      business_hours: [
+        { day: "Monday", open: true, ranges: [{ start: "09:00", end: "13:00" }] },
+        { day: "Sunday", open: false, ranges: [] },
+      ],
+      services: [{ name: "General Checkup", duration_min: 20, price_paise: 50000 }],
+    });
+    expect(out.name).toBe("Asha");
+    expect(out.status).toBe("live");
+    expect(out.languages).toHaveLength(2);
+    expect(out.businessHours[0]!.open).toBe(true);
+    expect(out.businessHours[1]!.open).toBe(false);
+  });
+
+  it("maps an integration", () => {
+    const out = mapRealIntegration({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      provider: "google",
+      status: "active",
+      calendar_id: "primary",
+      conflict_mode: "ADVISORY",
+    });
+    expect(out.connected).toBe(true);
+    expect(out.name).toBe("Google");
   });
 });

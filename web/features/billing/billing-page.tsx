@@ -4,9 +4,9 @@ import * as React from "react";
 import { Download } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealBilling } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { BillingData } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,13 +14,13 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 
 function UsageBar({ used, included, label }: { used: number; included: number; label: string }) {
-  const pct = Math.min(100, Math.round((used / included) * 100));
+  const pct = included > 0 ? Math.min(100, Math.round((used / included) * 100)) : 0;
   return (
     <div>
       <div className="mb-1 flex items-center justify-between text-[12px]">
         <span className="font-medium text-foreground">{label}</span>
         <span className="text-muted-foreground tnum">
-          {used.toLocaleString("en-IN")} / {included.toLocaleString("en-IN")}
+          {used.toLocaleString("en-IN")} {included > 0 ? `/ ${included.toLocaleString("en-IN")}` : ""}
         </span>
       </div>
       <div className="h-2 overflow-hidden rounded-full bg-secondary">
@@ -41,7 +41,10 @@ export function BillingPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getBilling().then((b) => {
+    const load = env.isLive
+      ? () => realApi.getBilling().then(mapRealBilling)
+      : () => api.getBilling();
+    load().then((b) => {
       if (active) setData(b);
     });
     return () => {
@@ -64,8 +67,6 @@ export function BillingPage() {
     open: "muted",
     overdue: "destructive",
   };
-
-  if (env.isLive) return <LiveUnavailable title="Billing" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

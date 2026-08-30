@@ -337,7 +337,7 @@ export interface PhoneNumber {
   source: string;
 }
 
-export type TeamRole = "owner" | "admin" | "member";
+export type TeamRole = "owner" | "admin" | "staff" | "viewer" | "member";
 
 export interface TeamMember {
   id: string;

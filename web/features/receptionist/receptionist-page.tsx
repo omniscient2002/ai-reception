@@ -5,9 +5,9 @@ import { toast } from "sonner";
 import { Check, Play, TestTube } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealReceptionistConfig } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { ReceptionistConfig } from "@/lib/types";
 import { useReceptionist } from "@/components/layout/receptionist-status";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +28,10 @@ export function ReceptionistPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getReceptionistConfig().then((c) => {
+    const load = env.isLive
+      ? () => realApi.getReceptionistConfig().then(mapRealReceptionistConfig)
+      : () => api.getReceptionistConfig();
+    load().then((c) => {
       if (active) {
         setConfig(c);
         setSkills(Object.fromEntries(c.skills.map((s) => [s.id, s.enabled])));
@@ -52,8 +55,6 @@ export function ReceptionistPage() {
       </div>
     );
   }
-
-  if (env.isLive) return <LiveUnavailable title="Receptionist" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

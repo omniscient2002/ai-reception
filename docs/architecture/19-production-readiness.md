@@ -43,15 +43,15 @@ production lifecycle is not.
 | Tenant isolation | PASS | RLS + cross-tenant tests (overview, calls, customers, analytics, live, inbox) all green; 51 api tests. |
 | API contracts | PARTIAL | Zod schemas for every real endpoint; gap: no OpenAPI→TS generation / contract CI. |
 | Backend integration | PARTIAL | Overview/Calls/Customers/Appointments/Live/Analytics/Inbox real; Receptionist/Knowledge/Automations/Integrations/Phone numbers/Team/Billing/Settings not backed. |
-| Realtime | FAIL | Polling only; no SSE/WS, no event model, no reconnect reconciliation. |
-| Receptionist config | FAIL | No config read/write; no draft/publish/rollback versioning; test runner still mocked. |
+| Realtime | PASS (partial) | SSE server-push for live snapshots (auth + tenant-scoped + reconnect + zod-validated events). Gap: no event-delta/pub-sub; transcript deltas pending. |
+| Receptionist config | PARTIAL | Real read model (`/receptionist`). Gap: no write/versioning/publish/rollback; test runner still mocked. |
 | Knowledge | FAIL | No knowledge table/endpoints/ingest/gaps. |
-| Inbox | PARTIAL | Real conversations list+detail (read); no mark-read/assign/notes/mutations. |
+| Inbox | PASS (partial) | Real conversations list+detail (read); no mark-read/assign/notes/mutations. |
 | Automations | FAIL | No automation model/endpoints; builder is UI-only. |
-| Integrations | FAIL | `CalendarConnection` table exists; no endpoints/OAuth flow. |
-| Phone numbers | FAIL | `PhoneNumber` table exists; no management endpoints. |
-| Team | FAIL | `User`/`Membership` tables exist; no invite/role endpoints. |
-| Billing | FAIL | `Subscription`/`Invoice`/`Plan` tables exist; only `usage/summary` wired. |
+| Integrations | PARTIAL | Real read (CalendarConnection); no OAuth connect/disconnect flow. |
+| Phone numbers | PARTIAL | Real read (PhoneNumber); no assign/release mutations. |
+| Team | PARTIAL | Real read (User+Membership); no invite/role-change endpoints. |
+| Billing | PARTIAL | Real read (Subscription/Invoice/UsageRecord + usage/summary); no plan limits/entitlements UI. |
 | Audit log | FAIL | `SecurityEvent` table exists; no read endpoint/UI. |
 | Security headers / CSP / CORS | FAIL | Not configured at the deployment boundary (no reverse-proxy config in-repo). |
 | XSS | PASS | All user content rendered as text; no `dangerouslySetInnerHTML`. |

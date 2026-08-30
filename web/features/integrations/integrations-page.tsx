@@ -15,9 +15,9 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealIntegration } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { Integration, IntegrationCategory } from "@/lib/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,7 +51,10 @@ export function IntegrationsPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getIntegrations().then((list) => {
+    const load = env.isLive
+      ? () => realApi.listIntegrations().then((r) => r.items.map(mapRealIntegration))
+      : () => api.getIntegrations();
+    load().then((list) => {
       if (active) {
         setIntegrations(list);
         setConnected(Object.fromEntries(list.map((i) => [i.id, i.connected])));
@@ -66,8 +69,6 @@ export function IntegrationsPage() {
     setConnected((prev) => ({ ...prev, [id]: isConnecting }));
     toast.success(isConnecting ? `${name} connected` : `${name} disconnected`);
   };
-
-  if (env.isLive) return <LiveUnavailable title="Integrations" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

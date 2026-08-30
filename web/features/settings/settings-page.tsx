@@ -2,9 +2,9 @@
 
 import * as React from "react";
 
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealSettings } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import { LiveUnavailable } from "@/components/live-unavailable";
 import type { SettingsData } from "@/lib/types";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -27,7 +27,10 @@ export function SettingsPage() {
 
   React.useEffect(() => {
     let active = true;
-    api.getSettings().then((s) => {
+    const load = env.isLive
+      ? () => realApi.getSettings().then(mapRealSettings)
+      : () => api.getSettings();
+    load().then((s) => {
       if (active) {
         setData(s);
         setNotifs(Object.fromEntries(s.notifications.map((n) => [n.id, n.enabled])));
@@ -46,8 +49,6 @@ export function SettingsPage() {
       </div>
     );
   }
-
-  if (env.isLive) return <LiveUnavailable title="Settings" />;
 
   return (
     <div className="mx-auto max-w-[1200px] p-6">

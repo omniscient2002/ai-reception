@@ -2,26 +2,40 @@ import { request } from "./http";
 import {
   RealAnalyticsSchema,
   RealAppointmentSchema,
+  RealBillingSchema,
   RealCallDetailSchema,
   RealCallSchema,
   RealConversationDetailSchema,
   RealConversationSchema,
   RealCustomerSchema,
+  RealIntegrationSchema,
   RealLiveCallSchema,
+  RealMeSchema,
   RealOverviewSchema,
+  RealPhoneNumberSchema,
+  RealReceptionistConfigSchema,
+  RealSettingsSchema,
+  RealTeamMemberSchema,
   RealToolExecutionSchema,
   RealUsageSummarySchema,
   listSchema,
   parseOrThrow,
   type RealAnalytics,
   type RealAppointment,
+  type RealBilling,
   type RealCall,
   type RealCallDetail,
   type RealConversation,
   type RealConversationDetail,
   type RealCustomer,
+  type RealIntegration,
   type RealLiveCall,
+  type RealMe,
   type RealOverview,
+  type RealPhoneNumber,
+  type RealReceptionistConfig,
+  type RealSettings,
+  type RealTeamMember,
   type RealToolExecution,
   type RealUsageSummary,
 } from "./schemas";
@@ -97,6 +111,41 @@ export const realApi = {
   async getConversation(id: string): Promise<RealConversationDetail> {
     const data = await request<unknown>(`${BASE}/conversations/${id}`);
     return parseOrThrow(RealConversationDetailSchema, data);
+  },
+
+  async me(): Promise<RealMe> {
+    const data = await request<unknown>(`${BASE}/me`);
+    return parseOrThrow(RealMeSchema, data);
+  },
+
+  async listTeam(): Promise<ListResult<RealTeamMember>> {
+    const data = await request<unknown>(`${BASE}/team`);
+    return parseOrThrow(listSchema(RealTeamMemberSchema), data);
+  },
+
+  async listPhoneNumbers(): Promise<ListResult<RealPhoneNumber>> {
+    const data = await request<unknown>(`${BASE}/phone-numbers`);
+    return parseOrThrow(listSchema(RealPhoneNumberSchema), data);
+  },
+
+  async getBilling(): Promise<RealBilling> {
+    const data = await request<unknown>(`${BASE}/billing`);
+    return parseOrThrow(RealBillingSchema, data);
+  },
+
+  async getSettings(): Promise<RealSettings> {
+    const data = await request<unknown>(`${BASE}/settings`);
+    return parseOrThrow(RealSettingsSchema, data);
+  },
+
+  async listIntegrations(): Promise<ListResult<RealIntegration>> {
+    const data = await request<unknown>(`${BASE}/integrations`);
+    return parseOrThrow(listSchema(RealIntegrationSchema), data);
+  },
+
+  async getReceptionistConfig(): Promise<RealReceptionistConfig> {
+    const data = await request<unknown>(`${BASE}/receptionist`);
+    return parseOrThrow(RealReceptionistConfigSchema, data);
   },
 
   async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {
