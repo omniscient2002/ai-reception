@@ -1,0 +1,73 @@
+import { request } from "./http";
+import {
+  RealAppointmentSchema,
+  RealCallDetailSchema,
+  RealCallSchema,
+  RealCustomerSchema,
+  RealToolExecutionSchema,
+  RealUsageSummarySchema,
+  listSchema,
+  parseOrThrow,
+  type RealAppointment,
+  type RealCall,
+  type RealCallDetail,
+  type RealCustomer,
+  type RealToolExecution,
+  type RealUsageSummary,
+} from "./schemas";
+
+const BASE = "/api/bff/v1/admin";
+
+function qs(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [k, v] of Object.entries(params)) {
+    if (v !== undefined) search.set(k, String(v));
+  }
+  const s = search.toString();
+  return s ? `?${s}` : "";
+}
+
+export interface ListResult<T> {
+  items: T[];
+}
+
+export const realApi = {
+  async listCalls(limit = 100): Promise<ListResult<RealCall>> {
+    const data = await request<unknown>(`${BASE}/calls${qs({ limit })}`);
+    return parseOrThrow(listSchema(RealCallSchema), data);
+  },
+
+  async getCall(id: string): Promise<RealCallDetail> {
+    const data = await request<unknown>(`${BASE}/calls/${id}`);
+    return parseOrThrow(RealCallDetailSchema, data);
+  },
+
+  async listCustomers(phone?: string): Promise<ListResult<RealCustomer>> {
+    const data = await request<unknown>(`${BASE}/customers${qs({ phone })}`);
+    return parseOrThrow(listSchema(RealCustomerSchema), data);
+  },
+
+  async listAppointments(limit = 100): Promise<ListResult<RealAppointment>> {
+    const data = await request<unknown>(`${BASE}/appointments${qs({ limit })}`);
+    return parseOrThrow(listSchema(RealAppointmentSchema), data);
+  },
+
+  async cancelAppointment(id: string): Promise<{ id: string; status: string }> {
+    return request<{ id: string; status: string }>(
+      `${BASE}/appointments/${id}/cancel`,
+      { method: "POST" },
+    );
+  },
+
+  async getUsage(): Promise<RealUsageSummary> {
+    const data = await request<unknown>(`${BASE}/usage/summary`);
+    return parseOrThrow(RealUsageSummarySchema, data);
+  },
+
+  async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {
+    const data = await request<unknown>(`${BASE}/tool-executions${qs({ limit })}`);
+    return parseOrThrow(listSchema(RealToolExecutionSchema), data);
+  },
+};
+
+export type RealApi = typeof realApi;

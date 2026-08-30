@@ -5,6 +5,34 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Frontend production hardening (Phase 1 foundation)
+
+Auth/session/tenant/authorization/API/observability foundation for the `web/` app, wired to the real
+FastAPI backend. No silent mock fallback; mock remains an explicit `NEXT_PUBLIC_API_MODE=mock` dev
+mode. Contract map: `docs/architecture/18-frontend-backend-contract.md`.
+
+- **Environments (VERIFIED)** — `lib/env.ts` (zod-validated) + `.env.example`; public
+  `NEXT_PUBLIC_*` vs server-only `API_INTERNAL_URL`/`SESSION_SECRET`. No hardcoded URLs.
+- **Auth (VERIFIED against live backend)** — `lib/auth/{permissions,cookies,auth-context}.tsx`;
+  `POST /api/auth/login` sets an HttpOnly/SameSite cookie (Secure in prod), `/api/auth/logout`
+  clears it, `/api/auth/session` reads it; `middleware.ts` protects private routes in live mode
+  (VERIFIED: `/` → 307 `/login?next=/`, login → 200). `can(permission)` capability model mirrors
+  `domain/rbac.py` (owner/admin/staff/viewer).
+- **API layer (VERIFIED)** — `lib/api/http.ts` (request-id, timeout, AbortSignal, JSON),
+  `lib/api/errors.ts` (normalized `ApiError` + RFC-7807 mapping + retryable classification),
+  `lib/api/schemas.ts` (Zod runtime validation), `lib/api/real.ts` (typed client for
+  calls/customers/appointments/usage/tool-executions/cancel), BFF proxy
+  `/api/bff/[...path]` that attaches the auth header from the cookie and propagates `X-Request-ID`.
+- **Server state** — TanStack Query provider (`components/providers.tsx`) with stale/retry policy
+  keyed off `ApiError.retryable`.
+- **Verification (VERIFIED)** — curl E2E: login → session (`role: admin`) → BFF `/v1/admin/calls`
+  (real data) → 401 without cookie → logout; `npm run test` (vitest, 28 passing: errors/permissions/
+  cookies/schemas/format), `lint`, `typecheck`, `build` all clean.
+
+Remaining (next tranches): backend read models (`/overview`, `/analytics/summary`, `/live`,
+enriched `/calls/{id}`), realtime SSE/WS, feature-by-feature TanStack Query migration, error
+boundaries, Playwright E2E + visual regression, and the mobile pass.
+
 ## 2026-08-30 — Premium SaaS frontend (Foundation + Overview + Calls)
 
 New `web/` app (Next.js 16 + TypeScript + Tailwind + shadcn-style UI + Framer Motion + Lucide +
@@ -18,9 +46,9 @@ Recharts + Sonner). First deliverable of the product frontend spec (docs prompt 
   (day/week/month calendar + detail panel), Inbox (3-column conversation workspace + customer
   context), Knowledge (sources + unanswered-questions loop), Analytics (business + AI-quality),
   Receptionist (personality/voice/languages/skills/business-hours/transfer/after-hours config +
-  simulated test experience with score/issues), and Automations (trigger→action workflow builder).
-  Remaining sections (Integrations, Phone numbers, Team, Billing, Settings) are "coming soon"
-  placeholders.
+  simulated test experience with score/issues), Automations (trigger→action workflow builder),
+  Live calls (live-transcript monitoring), Integrations / Phone numbers / Team / Billing / Settings
+  (workspace config), and a guided 7-step Onboarding flow. All 18 routes built.
 - **Design system (VERIFIED)** — centralised tokens in `app/globals.css` (teal brand accent, neutral
   surfaces, semantic success/warning/error, dark-mode variables, radius/motion/shadows); reusable
   primitives in `components/ui`.
@@ -30,7 +58,7 @@ Recharts + Sonner). First deliverable of the product frontend spec (docs prompt 
   implementation for HTTP later; the existing `/v1/admin` surface (appointments/calls/customers/
   usage/tool-executions) is far narrower than the UI requires.
 - **Verification (VERIFIED)** — `npm run lint`, `npm run typecheck`, `npm run build` all clean;
-  production server smoke-tested (all 11 routes 200, unknown 404).
+  production server smoke-tested (all 18 routes 200, unknown 404).
 - **Run** — `cd web && npm run dev` (or `npm run build && npm run start`). No backend dependency.
 
 ## 2026-08-30 — "Plivo-level" voice polish (Phases 0–6)

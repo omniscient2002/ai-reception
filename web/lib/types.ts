@@ -312,3 +312,86 @@ export interface TestResult {
   issues: { title: string; detail: string }[];
   transcript: TranscriptSegment[];
 }
+
+export type IntegrationCategory =
+  | "calendar"
+  | "telephony"
+  | "messaging"
+  | "billing"
+  | "ai";
+
+export interface Integration {
+  id: string;
+  name: string;
+  description: string;
+  category: IntegrationCategory;
+  connected: boolean;
+  icon: string;
+  lastSync?: string;
+}
+
+export interface PhoneNumber {
+  id: string;
+  number: string;
+  business: string;
+  status: "active" | "pending" | "failed";
+  source: string;
+}
+
+export type TeamRole = "owner" | "admin" | "member";
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  email: string;
+  role: TeamRole;
+  status: "active" | "invited";
+  lastActive: string;
+}
+
+export interface Invoice {
+  id: string;
+  date: string;
+  amount: string;
+  status: "paid" | "open" | "overdue";
+}
+
+export interface BillingData {
+  plan: string;
+  price: string;
+  billingCycle: string;
+  minutesUsed: number;
+  minutesIncluded: number;
+  messagesUsed: number;
+  messagesIncluded: number;
+  invoices: Invoice[];
+}
+
+export interface SettingsData {
+  businessName: string;
+  address: string;
+  timezone: string;
+  currency: string;
+  email: string;
+  phone: string;
+  notifications: { id: string; label: string; description: string; enabled: boolean }[];
+}
+
+export interface LiveCallTranscript {
+  id: string;
+  speaker: "ai" | "caller";
+  text: string;
+  at: string;
+}
+
+export interface LiveCallDetail {
+  id: string;
+  callerName: string;
+  phone: string;
+  intent: string;
+  sentiment: Sentiment;
+  elapsedSec: number;
+  status: "ai_speaking" | "ai_listening" | "ai_processing";
+  transcript: LiveCallTranscript[];
+  actions: { id: string; label: string; status: ToolStatus; detail?: string }[];
+}

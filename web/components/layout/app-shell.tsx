@@ -25,18 +25,32 @@ function AnimatedMain({ children }: { children: React.ReactNode }) {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
+  const focused =
+    pathname.startsWith("/onboarding") ||
+    pathname.startsWith("/login") ||
+    pathname.startsWith("/signup") ||
+    pathname.startsWith("/forgot-password") ||
+    pathname.startsWith("/reset-password");
+
   return (
     <ReceptionistProvider>
       <TooltipProvider>
         <CommandPaletteProvider>
           <MotionConfig reducedMotion="user">
-            <div className="flex h-screen w-full overflow-hidden bg-background">
-              <Sidebar />
-              <div className="flex min-w-0 flex-1 flex-col">
-                <Header />
+            {focused ? (
+              <div className="flex h-screen w-full overflow-hidden bg-background">
                 <AnimatedMain>{children}</AnimatedMain>
               </div>
-            </div>
+            ) : (
+              <div className="flex h-screen w-full overflow-hidden bg-background">
+                <Sidebar />
+                <div className="flex min-w-0 flex-1 flex-col">
+                  <Header />
+                  <AnimatedMain>{children}</AnimatedMain>
+                </div>
+              </div>
+            )}
           </MotionConfig>
         </CommandPaletteProvider>
       </TooltipProvider>

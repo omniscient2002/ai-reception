@@ -1,14 +1,20 @@
 import type {
   AnalyticsData,
   Appointment,
+  BillingData,
   Call,
   CallStatus,
   Conversation,
   Customer,
+  Integration,
   KnowledgeSource,
   LiveCall,
+  LiveCallDetail,
   OverviewData,
+  PhoneNumber,
   ReceptionistConfig,
+  SettingsData,
+  TeamMember,
   TestResult,
   UnansweredQuestion,
 } from "@/lib/types";
@@ -19,6 +25,14 @@ import { conversations } from "./mock-inbox";
 import { knowledgeSources, unansweredQuestions } from "./mock-knowledge";
 import { receptionistConfig } from "./mock-receptionist";
 import { analytics } from "./mock-analytics";
+import {
+  billing,
+  integrations,
+  liveCallDetails,
+  phoneNumbers,
+  settings,
+  team,
+} from "./mock-workspace";
 
 const LATENCY = 220;
 
@@ -125,6 +139,36 @@ export const api = {
     return analytics;
   },
 
+  async getIntegrations(): Promise<Integration[]> {
+    await simulateLatency();
+    return integrations;
+  },
+
+  async getPhoneNumbers(): Promise<PhoneNumber[]> {
+    await simulateLatency();
+    return phoneNumbers;
+  },
+
+  async getTeam(): Promise<TeamMember[]> {
+    await simulateLatency();
+    return team;
+  },
+
+  async getBilling(): Promise<BillingData> {
+    await simulateLatency();
+    return billing;
+  },
+
+  async getSettings(): Promise<SettingsData> {
+    await simulateLatency();
+    return settings;
+  },
+
+  async getLiveCallDetails(): Promise<LiveCallDetail[]> {
+    await simulateLatency(140);
+    return liveCallDetails;
+  },
+
   async runTest(scenarioId: string): Promise<TestResult> {
     await simulateLatency(900);
     const base = scenarioId.startsWith("book") || scenarioId.startsWith("reschedule");
@@ -159,3 +203,6 @@ export const api = {
 };
 
 export type Api = typeof api;
+
+export { realApi } from "./real";
+export type { RealApi } from "./real";
