@@ -10,9 +10,11 @@ import asyncio
 import base64
 import json
 import struct
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from pydantic import SecretStr
 
 from receptionist.conversation.agent import ConversationAgent
 from receptionist.ports.canonical import (
@@ -122,7 +124,7 @@ async def test_agentstream_route_uses_streaming_stt(monkeypatch):
                   "to": "+911234567890", "from": "+919999999999"},
     }))
     await ws._inbox.put(_media_event(_voice_chunk()))
-    for _ in range(30):
+    for _ in range(50):
         await ws._inbox.put(_media_event(_silence_chunk()))
 
     # Wait for the turn worker to produce an outbound reply.
@@ -140,3 +142,119 @@ async def test_agentstream_route_uses_streaming_stt(monkeypatch):
     assert stt.batch_calls == 0, "streaming STT must avoid batch retranscription"
     assert stt.fed, "audio must have been streamed during speech"
     assert ws.closed is None  # graceful stop, not a close frame
+
+
+def _fake_settings(token: str | None) -> SimpleNamespace:
+    return SimpleNamespace(
+        agentstream_token=SecretStr(token) if token else None,
+        ist_tz="Asia/Kolkata",
+        livekit_language="en-IN",
+        voice_silence_ms=700,
+        voice_adaptive_floor_ms=400.0,
+    )
+
+
+class _NoTokenWebSocket(_FakeWebSocket):
+    def __init__(self) -> None:
+        super().__init__()
+        self.query_params: dict[str, str] = {}
+
+
+@pytest.mark.asyncio
+async def test_agentstream_route_auth_via_custom_parameters(monkeypatch):
+    from receptionist.api.routes import agentstream as route
+
+    resolved: list[bool] = []
+
+    async def _resolve(*a: Any, **k: Any) -> None:
+        resolved.append(True)
+        return None
+
+    monkeypatch.setattr(route, "get_settings", lambda: _fake_settings("right"))
+    monkeypatch.setattr(route, "build_agent", lambda s: ConversationAgent(_StubLLM()))
+    monkeypatch.setattr(route, "build_stt_provider", lambda s: _RecordingStreamingSTT())
+    monkeypatch.setattr(route, "build_stt_fallback_provider", lambda s: None)
+    monkeypatch.setattr(route, "build_tts_provider", lambda s: _StubTTS())
+    monkeypatch.setattr(route, "_resolve_tenant_and_setup", _resolve)
+
+    # No query token: the secret arrives in start.custom_parameters (Exotel Voicebot
+    # applet strips the query string and re-delivers it there).
+    ws = _NoTokenWebSocket()
+    task = asyncio.create_task(route.agentstream_ws(ws))  # type: ignore[attr-defined]
+    await ws._inbox.put(json.dumps({
+        "event": "start",
+        "start": {"stream_sid": "S1", "media_format": {"sample_rate": 16000},
+                  "to": "+911234567890", "from": "+919999999999",
+                  "custom_parameters": {"token": "right"}},
+    }))
+    for _ in range(50):
+        if resolved:
+            break
+        await asyncio.sleep(0.01)
+    assert resolved, "tenant resolution must run after custom_parameters auth"
+    assert ws.closed is None
+
+    await ws._inbox.put(json.dumps({"event": "stop", "stop": {"reason": "test"}}))
+    await asyncio.wait_for(task, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_agentstream_route_rejects_bad_custom_parameters(monkeypatch):
+    from receptionist.api.routes import agentstream as route
+
+    monkeypatch.setattr(route, "get_settings", lambda: _fake_settings("right"))
+    monkeypatch.setattr(route, "build_agent", lambda s: ConversationAgent(_StubLLM()))
+    monkeypatch.setattr(route, "build_stt_provider", lambda s: _RecordingStreamingSTT())
+    monkeypatch.setattr(route, "build_stt_fallback_provider", lambda s: None)
+    monkeypatch.setattr(route, "build_tts_provider", lambda s: _StubTTS())
+    monkeypatch.setattr(route, "_resolve_tenant_and_setup", lambda *a, **k: None)
+
+    ws = _NoTokenWebSocket()
+    task = asyncio.create_task(route.agentstream_ws(ws))  # type: ignore[attr-defined]
+    await ws._inbox.put(json.dumps({
+        "event": "start",
+        "start": {"stream_sid": "S1", "media_format": {"sample_rate": 16000},
+                  "to": "+911234567890", "from": "+919999999999",
+                  "custom_parameters": {"token": "wrong"}},
+    }))
+    await asyncio.wait_for(task, timeout=5)
+    assert ws.closed == 1008, "bad custom_parameters token must fail closed"
+
+
+@pytest.mark.asyncio
+async def test_agentstream_route_sends_greeting(monkeypatch):
+    from receptionist.api.routes import agentstream as route
+    from receptionist.conversation.template_cache import ResponseTemplateCache
+
+    templates = ResponseTemplateCache()
+    templates.put(tenant_id="t1", key="general_inquiry", version=1,
+                  text="Namaste! Thanks for calling.")
+
+    async def _resolve(*a: Any, **k: Any):
+        return None, None, "t1", templates
+
+    monkeypatch.setattr(route, "get_settings", lambda: _fake_settings("right"))
+    monkeypatch.setattr(route, "_agentstream_authorized", lambda s, e: True)
+    monkeypatch.setattr(route, "build_agent", lambda s: ConversationAgent(_StubLLM()))
+    monkeypatch.setattr(route, "build_stt_provider", lambda s: _RecordingStreamingSTT())
+    monkeypatch.setattr(route, "build_stt_fallback_provider", lambda s: None)
+    monkeypatch.setattr(route, "build_tts_provider", lambda s: _StubTTS())
+    monkeypatch.setattr(route, "_resolve_tenant_and_setup", _resolve)
+
+    ws = _FakeWebSocket()
+    task = asyncio.create_task(route.agentstream_ws(ws))  # type: ignore[attr-defined]
+    await ws._inbox.put(json.dumps({
+        "event": "start",
+        "start": {"stream_sid": "S1", "media_format": {"sample_rate": 16000},
+                  "to": "+911234567890", "from": "+919999999999"},
+    }))
+    greeted = False
+    for _ in range(100):
+        if any(json.loads(ev).get("event") == "media" for ev in ws.sent):
+            greeted = True
+            break
+        await asyncio.sleep(0.01)
+    assert greeted, "greeting audio must be sent after tenant resolution"
+
+    await ws._inbox.put(json.dumps({"event": "stop", "stop": {"reason": "test"}}))
+    await asyncio.wait_for(task, timeout=5)

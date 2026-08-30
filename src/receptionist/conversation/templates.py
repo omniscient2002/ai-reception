@@ -21,7 +21,8 @@ def build_business_templates(
     cache = ResponseTemplateCache()
     cache.put(
         tenant_id=tenant_id, key="general_inquiry", version=1,
-        text=f"Namaste! Thanks for calling {name}. How can I help you today?",
+        text=f"Namaste! Thanks for calling {name}. Please choose your language — "
+             "English, Hindi, or Telugu — and I'll continue in that language.",
     )
     if hours_text:
         cache.put(tenant_id=tenant_id, key="hours", version=1, text=hours_text)

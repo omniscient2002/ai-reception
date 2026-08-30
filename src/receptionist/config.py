@@ -106,6 +106,10 @@ class Settings(BaseSettings):
     # --- AgentStream voice language (livekit cluster removed; doc §5-6) ---
     livekit_language: str = "en-IN"
 
+    # --- AgentStream turn-taking (tuned for conversational booking) ---
+    voice_silence_ms: int = 700          # conservative trailing-silence floor before end-of-turn
+    voice_adaptive_floor_ms: float = 400.0  # early end-of-turn (sentence-complete interim) floor
+
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
 
 @lru_cache

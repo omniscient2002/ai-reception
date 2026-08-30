@@ -7,10 +7,19 @@ from datetime import time as dtime
 
 import pytest
 
-from receptionist.adapters.voice.exotel.agentstream import AgentStreamSession, _interim_complete
+from receptionist.adapters.voice.exotel.agentstream import (
+    AgentStreamSession,
+    _interim_complete,
+    detect_language,
+)
 from receptionist.adapters.voice.livekit._audio import pcm_to_wav, resample_pcm16
-from receptionist.api.routes.agentstream import _agentstream_authorized, _fmt_time
+from receptionist.api.routes.agentstream import (
+    _agentstream_authorized,
+    _fmt_time,
+    _start_event_token,
+)
 from receptionist.conversation.agent import ConversationAgent
+from receptionist.conversation.interruption import Interruption
 from receptionist.conversation.template_cache import ResponseTemplateCache
 from receptionist.conversation.turn_identity import TurnIdentity
 from receptionist.ports.canonical import (
@@ -40,6 +49,16 @@ def test_resample_same_rate_returns_input():
 class StubLLM:
     async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
         return LLMTurnResult(reply_text="నమస్తే", tool_calls=[])
+
+    def stream_turn(self, req: LLMTurnRequest):
+        from receptionist.ports.llm import materialize_stream
+
+        return materialize_stream(self.complete_turn, req)
+
+
+class EmptyLLM:
+    async def complete_turn(self, req: LLMTurnRequest) -> LLMTurnResult:
+        return LLMTurnResult(reply_text="", tool_calls=[])
 
     def stream_turn(self, req: LLMTurnRequest):
         from receptionist.ports.llm import materialize_stream
@@ -164,6 +183,32 @@ def test_vad_triggers_after_trailing_silence():
     assert session.on_media(_silence_chunk()) is True
 
 
+def test_echo_gate_suppresses_inbound_during_playback():
+    session = _make_session()
+    session.on_start({"stream_sid": "E1", "media_format": {"sample_rate": 16000}})
+    session.note_outbound(b"\x00" * 32000)  # 1s @16kHz → gate ≈ 1.4s
+    assert session.on_media(_voice_chunk()) is False  # muted
+    assert session.buffered_bytes() == 0
+
+
+def test_echo_gate_expires_and_audio_flows():
+    session = _make_session()
+    session.on_start({"stream_sid": "E2", "media_format": {"sample_rate": 16000}})
+    session._mute_until = time.monotonic() - 1.0  # gate already elapsed
+    assert session.on_media(_voice_chunk()) is False  # no silence yet, but buffered
+    assert session.buffered_bytes() == 640
+
+
+def test_barge_in_signal_requested_on_voice_onset():
+    session = _make_session()
+    session.on_start({"stream_sid": "B1", "media_format": {"sample_rate": 16000}})
+    session._live_interruption = Interruption()
+    assert session.on_media(_silence_chunk()) is False
+    assert session._live_interruption.cancelled is False
+    session.on_media(_voice_chunk())  # voice onset
+    assert session._live_interruption.cancelled is True
+
+
 def test_vad_signals_ready_only_once_per_turn():
     session = _make_session()
     session.on_media(_voice_chunk())
@@ -188,6 +233,15 @@ def test_agentstream_auth_fails_closed():
     assert _agentstream_authorized("right", "right") is True
 
 
+def test_start_event_token_snake_and_camel():
+    assert _start_event_token({"custom_parameters": {"token": "abc"}}) == "abc"
+    assert _start_event_token({"customParameters": {"token": "abc"}}) == "abc"
+    assert _start_event_token({"custom_parameters": {"other": "x"}}) is None
+    assert _start_event_token({"custom_parameters": {"token": ""}}) is None
+    assert _start_event_token({"stream_sid": "s1"}) is None
+    assert _start_event_token({}) is None
+
+
 def test_fmt_time_reads_naturally_for_tts():
     # Regression: "3:00PM" (colon + minutes + no space) reads as ~5.7s of slow
     # speech in Cartesia; "3 PM" reads as ~0.7s.
@@ -202,6 +256,16 @@ def test_interim_complete_sentence_final():
     assert _interim_complete("") is True
     assert _interim_complete("I want to book") is False
     assert _interim_complete("నమస్తే,") is False  # comma → incomplete
+
+
+def test_detect_language_keywords():
+    assert detect_language("hindi") == "hi-IN"
+    assert detect_language("Hindi please") == "hi-IN"
+    assert detect_language("हिंदी में बात करें") == "hi-IN"
+    assert detect_language("telugu") == "te-IN"
+    assert detect_language("తెలుగు") == "te-IN"
+    assert detect_language("english") == "en-IN"
+    assert detect_language("I want to book a cleaning") is None
 
 
 def test_adaptive_end_requires_stable_complete_interim():
@@ -370,6 +434,19 @@ async def test_session_full_turn():
 
 
 @pytest.mark.asyncio
+async def test_empty_reply_degrades_to_fallback():
+    session = AgentStreamSession(
+        agent=ConversationAgent(EmptyLLM()), stt=StubSTT(), tts=StubTTS(),
+        policy="p", language="en-IN", sample_rate=16000,
+    )
+    session.on_start({"stream_sid": "MZ10"})
+    session.on_media(b"\x00\x00" * 800)
+    out = await session.process_turn()
+    # The LLM returned empty; the bot must still speak the fallback, never dead air.
+    assert len(out) > 0
+
+
+@pytest.mark.asyncio
 async def test_streaming_stt_avoids_batch_retranscribe():
     """With a streaming STT, process_turn must finalize the already-streamed
     transcript and never retranscribe the buffered audio."""
@@ -411,6 +488,38 @@ async def test_negotiated_sample_rate_resamples_before_streaming():
     assert len(out) > 0
     # 320 samples @8k → 640 samples @16k = 1280 bytes for the first (voice) chunk.
     assert stt.fed and len(stt.fed[0]) == 1280
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_negotiated_sample_rate_updates_outbound_pipeline():
+    """Negotiating 8 kHz must also resample the *outbound* TTS path, or the
+    agent's voice plays at the wrong pitch/speed (robotic)."""
+    session = AgentStreamSession(
+        agent=ConversationAgent(StubLLM()), stt=StubSTT(), tts=StubTTS(),
+        policy="p", language="en-IN", sample_rate=16000,
+    )
+    assert session._pipeline._sample_rate == 16000
+    session.on_start({"stream_sid": "MZ8", "media_format": {"sample_rate": 8000}})
+    assert session._sample_rate == 8000
+    assert session._pipeline._sample_rate == 8000
+    await session.close()
+
+
+@pytest.mark.asyncio
+async def test_engine_receives_negotiated_rate_not_resampled():
+    """VAD/end-of-turn runs on the *negotiated* telephony rate; the engine must not
+    receive the STT-resampled buffer or its silence timing skews (8 kHz in → engine
+    sees the original 8 kHz bytes, not the 16 kHz upsampled copy)."""
+    stt = RecordingStreamingSTT()
+    session = AgentStreamSession(
+        agent=ConversationAgent(StubLLM()), stt=stt, tts=StubTTS(),
+        policy="p", language="en-IN", sample_rate=16000,
+    )
+    session.on_start({"stream_sid": "MZ9", "media_format": {"sample_rate": 8000}})
+    session.on_media(_voice_chunk())  # 640 bytes @8kHz
+    # Engine buffers the original 640 bytes, not the 1280-byte resampled copy.
+    assert session.buffered_bytes() == 640
     await session.close()
 
 

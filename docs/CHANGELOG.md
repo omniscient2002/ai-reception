@@ -5,6 +5,74 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — "Plivo-level" voice polish (Phases 0–6)
+
+Multi-phase pass to close the gap toward a Plivo-class agent. All unit (552) + db/integration/api
+(77) + concurrency (1) tests green; `ruff` clean; `mypy` clean except pre-existing boto3 stubs.
+
+- **Phase 0 — LLM reliability (VERIFIED)** — `.env` had three `LLM_PROVIDER` blocks (last-wins
+  Groq), causing 429 → failover → Gemini 17 s timeouts. Set `LLM_PROVIDER=openai`,
+  `OPENAI_MODEL=deepseek-v4-flash` (non-reasoning, fast, verified tool-calling via aihubmix
+  `/v1/models` probe), fallback `gemini`. Hardened `LlmRouter` with a 10 s post-failover cooldown so
+  a rate-limited primary isn't hammered every turn.
+- **Phase 1 — Barge-in/turn-taking** — `TurnPipeline.set_interruption`; `AgentStreamSession` now
+  creates a fresh live `Interruption` per turn and requests it on caller voice onset; the route
+  stops streaming and emits Exotel `clear` when interrupted (tested).
+- **Phase 2 — Semantic VAD** — added `voice_silence_ms=700` + `voice_adaptive_floor_ms=400`
+  settings (wired into `AgentStreamSession`) to stop fragmenting caller speech into 2–9 char turns.
+- **Phase 3 — Echo/track filtering** — the route drops inbound media tagged `outbound` (Exotel
+  extended Track=both), with the timing mute kept as fallback.
+- **Phase 4 — Language choice** — greeting now offers English/Hindi/Telugu; `detect_language` +
+  `AgentStreamSession.switch_language` switch STT+TTS on the first caller turn (tested).
+- **Phase 5 — Booking polish** — policy caps replies to ~20 words and instructs `transfer_to_human`
+  (tool already existed in the registry).
+- **Phase 6 — Latency** — non-reasoning `deepseek-v4-flash` primary (fast, reliable tool calls).
+
+## 2026-08-30 — Gemini tool-result role fix (booking "confusion")
+
+- **Symptom (VERIFIED)** — after a tool call, `agentstream_turn_failed` with
+  `gemini error 400: Role 'function' is not supported`; Groq (primary) was rate-limited, failed
+  over to Gemini, and the tool-result message crashed the turn.
+- **Root cause (VERIFIED)** — the Gemini adapter translated canonical `tool`-role history entries to
+  the legacy `role: "function"`; Gemini 3.6+ rejects that role (valid roles now: USER/MODEL/etc.),
+  and requires the `id` in `functionResponse`/`functionCall`.
+- **Change →** `_to_gemini_content` now emits tool results as a `user` turn with `functionResponse`
+  (and carries `id`). Evidence: `tests/unit/test_llm_adapters.py` (1 new) — 8 passed.
+
+## 2026-08-30 — Exotel live-call fixes (8 kHz, echo loop, greeting, number)
+
+- **8 kHz negotiated → robotic voice (VERIFIED)** — the new Exotel Voicebot applet defaults to
+  8 kHz (vs. the 16 kHz the pipeline was built for). `on_start` updated the session/engine rate but
+  not the `TurnPipeline`, so outbound TTS stayed 16 kHz and played 2× slow. Fix: added
+  `TurnPipeline.set_sample_rate` and call it on negotiation; also feed the VAD engine the
+  *original* (un-resampled) PCM so silence timing doesn't skew. Evidence: 4 new unit tests.
+- **Echo loop / "keeps repeating" (VERIFIED)** — Exotel `Track=both` (default) replays the bot's own
+  audio into the inbound stream, so the bot transcribed its own reply and answered itself forever.
+  Fix: echo/barge-in gate — `on_media` ignores inbound audio while the bot is speaking
+  (`note_outbound`) plus a 0.4 s tail. Evidence: 2 new unit tests.
+- **No greeting (VERIFIED)** — the live path never greeted the caller. Fix: after tenant
+  resolution, synthesize + send the `general_inquiry` template. Evidence: route test.
+- **New ExoPhone number unseeded → "can't book" (VERIFIED)** — caller reached `04048217451`, which
+  had no `phone_numbers` row, so `_resolve_tenant_and_setup` returned `None` (`agentstream_no_number`)
+  → no tools, no templates, no greeting. Fix: seeded `+914048217451` in `scripts/seed_demo.py`.
+
+## 2026-08-30 — `/agentstream` auth: accept token from `start.custom_parameters`
+
+- **Symptom (VERIFIED)** — live calls lifted then hung up ~3 s later; logs showed repeated
+  `agentstream_auth_failed` + `WebSocket /agentstream` 403 with **no** `?token=` query string.
+- **Root cause (VERIFIED)** — Exotel's Voicebot/Stream applet strips the query string from the
+  WebSocket handshake and re-delivers it in the `start` event as `custom_parameters`
+  (confirmed via ngrok request inspection: bare `/agentstream` for every real call, while a probe
+  with `?token=` was accepted). The server only checked `ws.query_params["token"]` (ADR-003), so
+  every applet-configured call failed closed.
+- **Change →** `/agentstream` now accepts the handshake and defers the final verdict to the
+  `start` event: authorized if *either* the query token or `start.custom_parameters.token`
+  (snake or camel case) matches. Nothing (tenant resolution, STT/LLM/TTS, tools) runs until a token
+  matches; missing/mismatched still fails closed (close 1008).
+- **Evidence →** `tests/unit/test_agentstream.py` + `tests/unit/test_agentstream_route.py`
+  (3 new: snake/camel extraction, custom_parameters accept, bad token reject) — **29 passed**;
+  `ruff` clean.
+
 ## 2026-08-30 — Sarvam Realtime interim STT (early-TTS hit rate 45% → 93%)
 
 - **Provider benchmark (VERIFIED, real keys, same corpus)** — interim cadence:

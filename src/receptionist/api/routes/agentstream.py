@@ -10,6 +10,7 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime
+from collections.abc import Sequence
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
@@ -44,15 +45,19 @@ def _build_policy(settings: Settings) -> str:
     return (
         "You are Asha, a warm and concise dental clinic receptionist. "
         "Speak short spoken sentences in the caller's language. "
+        "Keep every reply to one or two short sentences, never more than ~20 words, "
+        "with no lists or long explanations. "
         f"Today's date is {today} ({weekday}). "
         "To book an appointment: ask which service, then which day, then you MUST "
         "call the check_availability tool to get real slots — never make up times. "
-        "Read up to three offered slots aloud. After the caller picks one, ask for "
+        "Read up to three offered slots aloud, one at a time. After the caller picks one, ask for "
         "their name and call book_appointment, copying service_id, doctor_id, "
         "start_at and slot_hold_token EXACTLY from the chosen offer. Never invent "
         "or convert dates, ids or tokens. If check_availability returns no offers, "
         "offer the next_available date. Say an appointment is confirmed ONLY after "
-        "book_appointment returns status success; otherwise say you are checking."
+        "book_appointment returns status success; otherwise say you are checking. "
+        "If the caller asks for a human, is frustrated, or you cannot help, call the "
+        "transfer_to_human tool."
     )
 
 
@@ -77,6 +82,22 @@ def _agentstream_authorized(supplied: str | None, expected: str | None) -> bool:
     if expected is None or supplied is None:
         return False
     return hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
+
+
+def _start_event_token(start: dict[str, Any]) -> str | None:
+    """Extract the auth token Exotel delivers in the ``start`` event.
+
+    Exotel's Voicebot/Stream applet strips query params from the WebSocket URL and
+    re-delivers them as ``start.custom_parameters`` (snake_case) — some surfaces use
+    ``customParameters`` (camelCase). The legacy path (query string) is handled
+    separately; this covers the applet-configured case.
+    """
+    cp = start.get("custom_parameters") or start.get("customParameters")
+    if isinstance(cp, dict):
+        value = cp.get("token")
+        if value:
+            return str(value)
+    return None
 
 
 async def _resolve_phone(owner: Any, dest_e164: str | None) -> PhoneNumber | None:
@@ -161,6 +182,10 @@ async def _resolve_tenant_and_setup(session: AgentStreamSession, settings: Setti
 
 _WEEKDAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
 
+# Outbound media frame size: 16 kHz 16-bit mono → 3200 bytes = 100 ms. Exotel streams
+# media in small frames; a single large frame would exceed the WebSocket limit.
+_MEDIA_CHUNK_BYTES = 3200
+
 
 def _fmt_time(t: Any) -> str:
     """Format a time for TTS. A space before AM/PM and no ``:00`` minutes keeps
@@ -173,7 +198,7 @@ def _fmt_time(t: Any) -> str:
     return f"{hour12}:{t.minute:02d} {suffix}"
 
 
-def _build_templates(*, tenant_id: str, business: Business | None, hours: list[BusinessHour]) -> Any:
+def _build_templates(*, tenant_id: str, business: Business | None, hours: Sequence[BusinessHour]) -> Any:
     """Seed the deterministic template cache from authoritative business data (no invented copy)."""
     address: str | None = None
     if business is not None and isinstance(business.address, dict):
@@ -203,11 +228,15 @@ def _build_templates(*, tenant_id: str, business: Business | None, hours: list[B
 async def agentstream_ws(ws: WebSocket) -> None:
     settings = get_settings()
     token = settings.agentstream_token.get_secret_value() if settings.agentstream_token else None
-    if not _agentstream_authorized(ws.query_params.get("token"), token):
-        logger.warning("agentstream_auth_failed", peer=str(ws.client.host) if ws.client else None)
-        await ws.close(code=1008, reason="unauthorized")
-        return
+
+    # Auth has two paths. The legacy/API/simulator path carries the shared secret as a
+    # query param, but Exotel's Voicebot applet strips the query string from the
+    # handshake and re-delivers it as ``start.custom_parameters``. We therefore accept
+    # the handshake and defer the final verdict to the ``start`` event, failing closed:
+    # nothing (tenant resolution, STT/LLM/TTS, tools) runs until a token matches.
+    authorized = _agentstream_authorized(ws.query_params.get("token"), token)
     await ws.accept()
+
     agent = build_agent(settings)
     stt = build_stt_provider(settings)
     fallback_stt = build_stt_fallback_provider(settings)
@@ -224,6 +253,8 @@ async def agentstream_ws(ws: WebSocket) -> None:
         policy=_build_policy(settings),
         language=settings.livekit_language,
         sample_rate=16000,
+        silence_ms=settings.voice_silence_ms,
+        adaptive_floor_ms=settings.voice_adaptive_floor_ms,
     )
 
     turn_queue: asyncio.Queue[None] = asyncio.Queue()
@@ -239,9 +270,13 @@ async def agentstream_ws(ws: WebSocket) -> None:
                             audio_bytes=len(pcm))
                 # Stream the reply in ~100ms chunks (Exotel streams media in small frames;
                 # a single frame over the reply would exceed the 1MB WebSocket limit).
-                chunk = 3200  # 16kHz 16-bit mono: 3200 bytes = 100ms
-                for i in range(0, len(pcm), chunk):
-                    await ws.send_text(session.outgoing_media(pcm[i:i + chunk]))
+                for i in range(0, len(pcm), _MEDIA_CHUNK_BYTES):
+                    interruption = session.live_interruption
+                    if interruption is not None and interruption.cancelled:
+                        # Barge-in: stop sending and tell Exotel to discard queued playback.
+                        await ws.send_text(session.clear_event())
+                        break
+                    await ws.send_text(session.outgoing_media(pcm[i:i + _MEDIA_CHUNK_BYTES]))
 
     worker: asyncio.Task[None] | None = None
     redis_client: Any | None = None
@@ -255,16 +290,40 @@ async def agentstream_ws(ws: WebSocket) -> None:
                 continue
             etype = ev.get("event")
             if etype == "start":
-                session.on_start(ev.get("start", {}))
-                resolved = await _resolve_tenant_and_setup(session, settings, ev.get("start", {}))
+                start = ev.get("start", {})
+                if not authorized:
+                    authorized = _agentstream_authorized(_start_event_token(start), token)
+                    if not authorized:
+                        logger.warning("agentstream_auth_failed",
+                                       peer=str(ws.client.host) if ws.client else None)
+                        await ws.close(code=1008, reason="unauthorized")
+                        return
+                session.on_start(start)
+                resolved = await _resolve_tenant_and_setup(session, settings, start)
                 if resolved is not None:
                     executor, redis_client, tenant_id, templates = resolved
                     session.set_tool_executor(executor)
                     session.set_tenant_id(tenant_id)
                     session.set_templates(templates)
                     logger.info("agentstream_tenant_resolved", stream_sid=session._stream_sid)
+                    greeting = templates.get_text(tenant_id=tenant_id, key="general_inquiry")
+                    if greeting:
+                        pcm = await session.speak_text(greeting)
+                        if pcm:
+                            logger.info("agentstream_greeting", stream_sid=session._stream_sid,
+                                        audio_bytes=len(pcm))
+                            for i in range(0, len(pcm), _MEDIA_CHUNK_BYTES):
+                                await ws.send_text(
+                                    session.outgoing_media(pcm[i:i + _MEDIA_CHUNK_BYTES]))
+                            session.note_outbound(pcm)
+
             elif etype == "media":
                 media = ev.get("media") or {}
+                # Exotel's extended Voicebot config tags each frame `inbound`/`outbound`
+                # when Track=both; drop the bot's own (outbound) echo so it never reaches VAD/STT.
+                track = media.get("track")
+                if track in ("outbound", "both_outbound"):
+                    continue
                 try:
                     payload = base64.b64decode(media["payload"])
                 except (KeyError, TypeError, ValueError):

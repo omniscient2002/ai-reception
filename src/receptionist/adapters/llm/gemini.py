@@ -35,8 +35,8 @@ def _to_gemini_content(entry: dict[str, Any]) -> dict[str, object]:
     """Translate a canonical history entry to a Gemini content object.
 
     Text entries become {role, parts:[{text}]} (assistant -> model); tool
-    results become {role:"function", parts:[{functionResponse}]}; assistant
-    tool calls become {role:"model", parts:[{functionCall}]}."""
+    results become a ``user`` turn with a ``functionResponse`` part; assistant
+    tool calls become ``model`` with ``functionCall`` parts."""
     role = entry.get("role", "user")
     if role == "tool":
         response: object = {}
@@ -44,10 +44,13 @@ def _to_gemini_content(entry: dict[str, Any]) -> dict[str, object]:
             response = json.loads(entry.get("content", "") or "{}")
         except (ValueError, TypeError):
             response = {"result": entry.get("content", "")}
-        return {
-            "role": "function",
-            "parts": [{"functionResponse": {"name": entry.get("name", ""), "response": response}}],
-        }
+        fr: dict[str, object] = {"name": entry.get("name", ""), "response": response}
+        call_id = entry.get("tool_call_id")
+        if call_id:
+            fr["id"] = call_id
+        # Gemini 3.x rejects the legacy "function" role; tool results must ride a
+        # "user" turn or generateContent returns 400.
+        return {"role": "user", "parts": [{"functionResponse": fr}]}
     if "tool_calls" in entry:
         parts: list[dict[str, object]] = []
         for tc in entry["tool_calls"]:
@@ -56,7 +59,11 @@ def _to_gemini_content(entry: dict[str, Any]) -> dict[str, object]:
                 args = json.loads(tc.get("arguments") or "{}")
             except (ValueError, TypeError):
                 args = {}
-            parts.append({"functionCall": {"name": tc.get("name", ""), "args": args}})
+            fc: dict[str, object] = {"name": tc.get("name", ""), "args": args}
+            call_id = tc.get("id")
+            if call_id:
+                fc["id"] = call_id
+            parts.append({"functionCall": fc})
         return {"role": "model", "parts": parts}
     mapped = _GEMINI_ROLES.get(role, "user")
     return {"role": mapped, "parts": [{"text": entry.get("content", "")}]}

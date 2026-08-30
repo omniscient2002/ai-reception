@@ -91,6 +91,38 @@ async def test_gemini_history_translated_to_parts():
 
 
 @pytest.mark.asyncio
+async def test_gemini_tool_result_uses_user_role():
+    captured: dict = {}
+    req = LLMTurnRequest(
+        system_policy="p",
+        caller_turn="thanks",
+        history=[
+            {"role": "user", "content": "book me tomorrow"},
+            {"role": "assistant", "content": "",
+             "tool_calls": [{"id": "call_1", "name": "check_availability", "arguments": "{}"}]},
+            {"role": "tool", "tool_call_id": "call_1", "name": "check_availability",
+             "content": json.dumps({"offers": []})},
+        ],
+    )
+    with respx.mock as mock:
+        route = mock.post(
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent"
+        ).mock(return_value=httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "ok"}]}}]}))
+        await GeminiAdapter(api_key="k").complete_turn(req)
+        captured = json.loads(route.calls[0].request.content)
+
+    assert captured["contents"][1] == {
+        "role": "model",
+        "parts": [{"functionCall": {"name": "check_availability", "args": {}, "id": "call_1"}}],
+    }
+    # Gemini 3.x rejects the legacy "function" role — tool results must be a "user" turn.
+    assert captured["contents"][2]["role"] == "user"
+    fr = captured["contents"][2]["parts"][0]["functionResponse"]
+    assert fr["name"] == "check_availability"
+    assert fr["id"] == "call_1"
+
+
+@pytest.mark.asyncio
 async def test_gemini_error_mapping():
     with respx.mock as mock:
         mock.post("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent").mock(

@@ -12,7 +12,8 @@ def test_build_business_templates_seeds_real_data():
         phone="+919876543210", hours_text="Our hours are: Monday 9AM to 6PM.",
     )
     assert cache.get_text(tenant_id="t1", key="general_inquiry") == (
-        "Namaste! Thanks for calling Smile Dental. How can I help you today?"
+        "Namaste! Thanks for calling Smile Dental. Please choose your language — "
+        "English, Hindi, or Telugu — and I'll continue in that language."
     )
     assert "9AM" in (cache.get_text(tenant_id="t1", key="hours") or "")
     assert "12 MG Road" in (cache.get_text(tenant_id="t1", key="location") or "")

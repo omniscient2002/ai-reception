@@ -18,7 +18,7 @@ Legend: **ACTIVE** (wired + exercised) · **WIRED** (adapter exists, config pres
 
 - Exotel AgentStream protocol: bidirectional WebSocket, base64 PCM16 JSON frames
   (`start`/`media`/`stop`). Number-to-tenant mapping via `phone_numbers` table.
-- Exotel number seeded: `+914048956896` (provider `exotel`), plus Vapi number `+14423639240`.
+- Exotel numbers seeded: `+914048956896` and `+914048217451` (provider `exotel`), plus Vapi number `+14423639240`.
 
 ## STT / LLM / TTS
 

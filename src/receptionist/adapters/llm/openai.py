@@ -10,6 +10,7 @@ import time
 from collections.abc import AsyncIterator
 
 import httpx
+import structlog
 
 from receptionist.ports.canonical import (
     InvalidResponseError,
@@ -27,6 +28,8 @@ from receptionist.ports.canonical import (
 
 _BASE = "https://api.openai.com/v1"
 
+logger = structlog.get_logger(__name__)
+
 
 def _map_error(status: int, body: str) -> Exception:
     if status in (401, 403):
@@ -40,11 +43,13 @@ def _map_error(status: int, body: str) -> Exception:
 
 class OpenAIAdapter:
     def __init__(self, *, api_key: str, model: str = "gpt-4.1-mini",
-                 base_url: str = _BASE, timeout_seconds: float = 15.0) -> None:
+                 base_url: str = _BASE, timeout_seconds: float = 15.0,
+                 max_tokens: int = 512) -> None:
         self._api_key = api_key
         self._model = model
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout_seconds
+        self._max_tokens = max_tokens
 
     def _messages(self, req: LLMTurnRequest) -> list[dict[str, object]]:
         messages: list[dict[str, object]] = [{"role": "system", "content": req.system_policy}]
@@ -78,6 +83,10 @@ class OpenAIAdapter:
             "messages": self._messages(req),
             "temperature": 0.2,
             "stream": stream,
+            # Reasoning models (deepseek-v4-flash etc.) burn tokens on
+            # ``reasoning_content`` before emitting ``content``; without a bound the
+            # provider default can be too small and truncate to an empty reply.
+            "max_tokens": self._max_tokens,
         }
         if req.tools:
             body["tools"] = [
@@ -117,6 +126,16 @@ class OpenAIAdapter:
                 id=str(tc.get("id") or ""),
             ))
 
+        content = message.get("content")
+        finish = choice.get("finish_reason")
+        if not content and message.get("reasoning_content"):
+            # The model spent its budget on reasoning and produced no text (and no
+            # tool call) — surface it so the caller can degrade instead of going silent.
+            logger.warning(
+                "openai_empty_reasoning", model=self._model, finish_reason=finish,
+                reasoning_len=len(str(message.get("reasoning_content"))),
+            )
+
         usage_data = data.get("usage") or {}
         usage = LLMUsage(
             input_tokens=int(usage_data.get("prompt_tokens") or 0),
@@ -124,7 +143,7 @@ class OpenAIAdapter:
             latency_ms=latency_ms,
         )
         return LLMTurnResult(
-            reply_text=message.get("content"),
+            reply_text=content,
             tool_calls=tool_calls, usage=usage,
         )
 

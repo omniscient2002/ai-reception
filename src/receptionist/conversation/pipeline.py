@@ -89,6 +89,20 @@ class TurnPipeline:
         """Replace the template cache (wired after tenant resolution on the live path)."""
         self._templates = templates
 
+    def set_sample_rate(self, sample_rate: int) -> None:
+        """Update the TTS output sample rate (the Exotel applet can negotiate 8/16/24 kHz;
+        outbound PCM must be resampled to the negotiated rate or playback pitch/speed shifts)."""
+        self._sample_rate = sample_rate
+
+    def set_interruption(self, interruption: Interruption | None) -> None:
+        """Set/clear the live barge-in signal (wired per turn so a caller speaking during
+        playback aborts streaming TTS between sentences)."""
+        self._interruption = interruption
+
+    def set_language(self, language: str) -> None:
+        """Switch the TTS language mid-call (after the caller picks a language)."""
+        self._language = language
+
     def set_execute_tool(self, execute_tool: ToolExecutor | None) -> None:
         """Set/clear the tool executor (wired after tenant resolution on the live path)."""
         self._execute_tool = execute_tool

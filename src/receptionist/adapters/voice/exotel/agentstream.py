@@ -46,9 +46,34 @@ MAX_TURN_SECONDS = 25
 # faster batch fallback (Sarvam) for the tail.
 STT_FINAL_TIMEOUT_S = 1.0
 
+# After the bot speaks, ignore inbound audio for this long past playback to swallow
+# the echo tail (Exotel Track=both replays the bot's own audio into the inbound stream).
+ECHO_COOLDOWN_S = 0.4
+
+# Spoken when the LLM returns no text (reasoning-only/empty reply) so the caller never
+# hears dead air. Kept short and language-neutral.
+EMPTY_REPLY_FALLBACK = "I'm sorry, I didn't catch that. Could you please say it again?"
+
 # Sentence-final punctuation: an interim ending with one of these is treated as a
 # *complete* utterance for adaptive end-of-turn (a comma/connector keeps waiting).
 _SENTENCE_FINAL = re.compile(r"[.!?।|]\s*$")
+
+# Caller's first response after the greeting is a language choice; map it to a
+# BCP-47 code the STT/TTS providers accept. Keyword match (Latin + native script).
+_LANGUAGE_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("hi-IN", ("hindi", "हिंदी", "हिन्दी", "hindustani", "हिंदुस्तानी")),
+    ("te-IN", ("telugu", "తెలుగు")),
+    ("en-IN", ("english", "angrezi", "अंग्रेज़ी", "ఇంగ్లీష్")),
+)
+
+
+def detect_language(text: str) -> str | None:
+    """Return the language code the caller picked (``None`` if none matched)."""
+    lowered = text.lower().strip()
+    for lang, keywords in _LANGUAGE_KEYWORDS:
+        if any(kw in lowered for kw in keywords):
+            return lang
+    return None
 
 
 def _interim_complete(text: str) -> bool:
@@ -122,6 +147,20 @@ class AgentStreamSession:
         self._spec_interruption: Interruption | None = None
         self._spec_task: Any = None
 
+        # Live barge-in signal: created fresh each turn so the caller can interrupt
+        # streaming playback (TTS aborts between sentences; the route stops sending).
+        self._live_interruption: Interruption | None = None
+
+        # Language-choice phase: the greeting offers English/Hindi/Telugu; the first
+        # non-empty caller turn is treated as the choice and switches STT+TTS thereafter.
+        self._awaiting_language = True
+
+        # Echo/barge-in gate: inbound audio is ignored until this monotonic deadline.
+        # Exotel's Voicebot applet defaults to Track=both, so the bot's own voice is
+        # echoed back into the inbound stream; without a gate the bot transcribes its
+        # own reply and loops forever.
+        self._mute_until = 0.0
+
         # Latency instrumentation (monotonic timestamps, ms deltas logged per turn).
         self._timings: dict[str, float] = {}
 
@@ -130,6 +169,20 @@ class AgentStreamSession:
 
     def set_templates(self, templates: ResponseTemplateCache | None) -> None:
         self._pipeline.set_templates(templates)
+
+    async def switch_language(self, language: str) -> None:
+        """Switch STT + TTS to ``language`` after the caller picks it: update the TTS
+        pipeline and recreate the persistent streaming STT session with the new config."""
+        if language == self._language:
+            return
+        self._language = language
+        self._pipeline.set_language(language)
+        old = self._stt_session
+        self._stt_session = None
+        if old is not None:
+            await old.close()
+        self._start_streaming_session()
+        logger.info("agentstream_language", stream_sid=self._stream_sid, language=language)
 
     def on_start(self, start: dict[str, object]) -> None:
         self._stream_sid = str(start.get("stream_sid") or start.get("streamSid") or "")
@@ -140,6 +193,7 @@ class AgentStreamSession:
         elif isinstance(rate, str) and rate.isdigit() and int(rate) in (8000, 16000, 24000):
             self._sample_rate = int(rate)
         self._engine.sample_rate = self._sample_rate
+        self._pipeline.set_sample_rate(self._sample_rate)
         self._start_streaming_session()
         logger.info(
             "agentstream_start", stream_sid=self._stream_sid,
@@ -184,8 +238,11 @@ class AgentStreamSession:
         for long enough to end the turn (content-based VAD via AudioEngine).
         Streaming STT (when available) is fed the chunk in real time — resampled
         to the adapter's rate — never blocking on network."""
+        if time.monotonic() < self._mute_until:
+            return False  # echo/barge-in gate: ignore audio while the bot is speaking
         self._media_chunks += 1
         self._media_bytes += len(payload)
+        original = payload
         now = time.monotonic()
         if self._media_chunks == 1 or now - self._last_media_log >= 1.0:
             self._last_media_log = now
@@ -201,7 +258,9 @@ class AgentStreamSession:
             self._stt_session.feed(payload)
 
         had_voice = self._engine.has_voice
-        verdict = self._engine.feed(payload)
+        # The engine (VAD/end-of-turn) operates on the *negotiated* telephony rate;
+        # it must not receive the STT-resampled buffer or its silence timing skews.
+        verdict = self._engine.feed(original)
         if not had_voice and self._engine.has_voice:
             self._timings = {}  # new utterance: reset per-turn instrumentation
             self._last_interim_at = None
@@ -209,6 +268,9 @@ class AgentStreamSession:
             self._final_arrived = False
             self._eot_grace_deadline = None
             self._record("speech_start")
+            # Barge-in: caller started speaking while a reply was playing → abort it.
+            if self._live_interruption is not None and not self._live_interruption.cancelled:
+                self._live_interruption.request()
         ended = self._eot_decision(verdict)
         if ended:
             self._record("speech_end")
@@ -313,6 +375,10 @@ class AgentStreamSession:
         if not self._engine.has_audio():
             return b""
         self._turn_counter += 1
+        # A fresh barge-in signal per turn: caller speech during playback aborts
+        # streaming TTS (between sentences) and stops the route from sending more.
+        self._live_interruption = Interruption()
+        self._pipeline.set_interruption(self._live_interruption)
         # Drain the VAD buffer (bounds memory + feeds the batch fallback). Keep
         # only the trailing window (Sarvam STT rejects audio > 30s).
         max_samples = MAX_TURN_SECONDS * self._sample_rate
@@ -360,6 +426,14 @@ class AgentStreamSession:
             pcm_bytes=len(pcm), latency_ms=int((time.perf_counter() - started) * 1000),
         )
 
+        # Language-choice phase: the greeting offered English/Hindi/Telugu; switch on
+        # the first non-empty caller turn, then stay in that language for the call.
+        if self._awaiting_language:
+            self._awaiting_language = False
+            chosen = detect_language(transcript_text)
+            if chosen is not None:
+                await self.switch_language(chosen)
+
         # Optional speculation: reuse a draft when it exactly matches the final.
         speculative_reply = self._take_speculation_if_hit(transcript_text)
 
@@ -404,7 +478,10 @@ class AgentStreamSession:
                 "agentstream_llm", stream_sid=self._stream_sid, reply_len=0, empty=True,
                 latency_ms=int((time.perf_counter() - started) * 1000),
             )
-            return b""
+            # Degrade to a polite re-prompt rather than dead air.
+            fallback = await self._pipeline.synthesize(EMPTY_REPLY_FALLBACK)
+            self.note_outbound(fallback)
+            return fallback
         self._history = final_output.history
         logger.info(
             "agentstream_llm", stream_sid=self._stream_sid,
@@ -422,6 +499,7 @@ class AgentStreamSession:
         )
         self._log_timings()
 
+        self.note_outbound(out)
         return out
 
     async def _stream_turn(
@@ -596,3 +674,27 @@ class AgentStreamSession:
             "stream_sid": self._stream_sid,
             "media": {"payload": base64.b64encode(pcm).decode("ascii")},
         })
+
+    async def speak_text(self, text: str) -> bytes:
+        """Synthesize an arbitrary utterance (e.g. the opening greeting) and return
+        PCM resampled to the negotiated rate — used to greet the caller on connect."""
+        return await self._pipeline.synthesize(text)
+
+    def note_outbound(self, pcm: bytes) -> None:
+        """Gate inbound audio for the playback duration of ``pcm`` plus the echo-tail
+        cooldown (Exotel Track=both replays outbound audio into the inbound stream)."""
+        if not pcm:
+            return
+        dur = len(pcm) / (self._sample_rate * 2)
+        deadline = time.monotonic() + dur + ECHO_COOLDOWN_S
+        if deadline > self._mute_until:
+            self._mute_until = deadline
+
+    @property
+    def live_interruption(self) -> Interruption | None:
+        """The current turn's barge-in signal (created in ``process_turn``)."""
+        return self._live_interruption
+
+    def clear_event(self) -> str:
+        """Outbound ``clear`` event: tell Exotel to discard queued playback (barge-in)."""
+        return json.dumps({"event": "clear", "stream_sid": self._stream_sid})

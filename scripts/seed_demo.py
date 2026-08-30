@@ -71,18 +71,20 @@ async def seed():
         ).returning(PhoneNumber.id)
         result = await session.execute(stmt)
 
-        # Exotel AgentStream number (local trunk format 04048956896).
-        await session.execute(
-            insert(PhoneNumber).values(
-                tenant_id=tenant_id,
-                business_id=business_id,
-                provider="exotel",
-                number_e164="+914048956896"
-            ).on_conflict_do_update(
-                index_elements=["provider", "number_e164"],
-                set_={"business_id": business_id}
+        # Exotel AgentStream numbers (local trunk format 04048956896). The trial
+        # ExoPhone can rotate; seed each active number to the same tenant/business.
+        for number_e164 in ("+914048956896", "+914048217451"):
+            await session.execute(
+                insert(PhoneNumber).values(
+                    tenant_id=tenant_id,
+                    business_id=business_id,
+                    provider="exotel",
+                    number_e164=number_e164
+                ).on_conflict_do_update(
+                    index_elements=["provider", "number_e164"],
+                    set_={"business_id": business_id}
+                )
             )
-        )
 
         # Doctors
         doctors = [
