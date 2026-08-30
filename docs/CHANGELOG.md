@@ -5,6 +5,17 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Calls enrichment + live Calls page
+
+- **Backend (VERIFIED)** — `GET /v1/admin/calls` and `/calls/{id}` now return direction,
+  `caller_phone_e164`, caller name (resolved via `Customer` join on phone), `started_at`/`ended_at`,
+  `duration_seconds`, `outcome`, `summary`; detail keeps `transcript`. `tests/api/test_calls.py`
+  (4 tests); full `tests/api` suite 38 passed; `ruff` + `mypy --strict` clean.
+- **Frontend (VERIFIED)** — `RealCallSchema`/`RealCallDetailSchema` widened; `mapCallStatus`,
+  `mapRealCall`, `mapRealCallDetail`; Calls page fetches real calls in `NEXT_PUBLIC_API_MODE=live`
+  with client-side status/search filtering (intent/sentiment filters disabled in live — not
+  backend-backed). `Call.startedAt` made optional; vitest 34 passed; lint/typecheck/build clean.
+
 ## 2026-08-30 — Overview read model (`GET /v1/admin/overview`)
 
 First production read model (doc 19) + frontend integration, proving the live path end-to-end.

@@ -41,6 +41,22 @@ def _authorize(caller: CallerContext, permission: str) -> UserContext:
     return ctx
 
 
+def _call_dict(call: Call, caller_name: str | None) -> dict[str, object]:
+    return {
+        "id": str(call.id),
+        "provider_call_id": call.provider_call_id,
+        "status": call.status,
+        "direction": call.direction,
+        "caller_phone_e164": call.caller_phone_e164,
+        "caller_name": caller_name,
+        "started_at": call.started_at.isoformat() if call.started_at else None,
+        "ended_at": call.ended_at.isoformat() if call.ended_at else None,
+        "duration_seconds": call.duration_seconds,
+        "outcome": call.outcome,
+        "summary": call.summary,
+    }
+
+
 @router.get("/appointments")
 async def list_appointments(
     caller: CallerContext = Depends(authenticate_request),
@@ -89,19 +105,36 @@ async def cancel_appointment(appointment_id: uuid.UUID, caller: CallerContext = 
 @router.get("/calls")
 async def list_calls(caller: CallerContext = Depends(authenticate_request), limit: int = Query(default=100, ge=1, le=500)) -> dict[str, object]:
     ctx = _authorize(caller, CALL_READ)
+    caller_name = (
+        select(Customer.full_name)
+        .where(Customer.phone_e164 == Call.caller_phone_e164)
+        .limit(1)
+        .scalar_subquery()
+    )
     async with rls_uow_factory(ctx.tenant_id) as tx:
-        rows = (await tx.session.execute(select(Call).order_by(Call.started_at.desc()).limit(limit))).scalars().all()
-        return {"items": [{"id": str(c.id), "provider_call_id": c.provider_call_id, "status": c.status, "transcript": c.transcript_text} for c in rows]}
+        rows = (await tx.session.execute(
+            select(Call, caller_name).order_by(Call.started_at.desc().nulls_last()).limit(limit)
+        )).all()
+        return {"items": [_call_dict(c, name) for c, name in rows]}
 
 
 @router.get("/calls/{call_id}")
 async def get_call(call_id: uuid.UUID, caller: CallerContext = Depends(authenticate_request)) -> dict[str, object]:
     ctx = _authorize(caller, CALL_READ)
+    caller_name = (
+        select(Customer.full_name)
+        .where(Customer.phone_e164 == Call.caller_phone_e164)
+        .limit(1)
+        .scalar_subquery()
+    )
     async with rls_uow_factory(ctx.tenant_id) as tx:
-        call = (await tx.session.execute(select(Call).where(Call.id == call_id))).scalars().first()
-        if not call:
+        row = (await tx.session.execute(
+            select(Call, caller_name).where(Call.id == call_id)
+        )).first()
+        if not row:
             raise HTTPException(status_code=404, detail="call not found")
-        return {"id": str(call.id), "status": call.status, "transcript": call.transcript_text, "outcome": call.outcome}
+        call, name = row
+        return {**_call_dict(call, name), "transcript": call.transcript_text}
 
 
 @router.get("/customers")

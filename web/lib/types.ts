@@ -17,7 +17,6 @@ export type CallIntent =
   | "Lead capture"
   | "Transfer request"
   | "After-hours";
-
 export type TranscriptSpeaker = "ai" | "caller";
 
 export interface TranscriptSegment {
@@ -74,11 +73,11 @@ export interface Call {
   callerPhone: string;
   direction: "inbound" | "outbound";
   status: CallStatus;
-  intent: CallIntent;
+  intent: string;
   sentiment: Sentiment;
   leadQuality?: "high" | "medium" | "low";
   durationSec: number;
-  startedAt: string;
+  startedAt?: string;
   summary: string;
   outcomeLabel?: string;
   businessOutcome?: BusinessOutcome;

@@ -15,15 +15,19 @@ export const RealCallSchema = z.object({
   id: Uuid,
   provider_call_id: z.string().nullable().optional(),
   status: z.string(),
-  transcript: z.string().nullable().optional(),
+  direction: z.string().nullable().optional(),
+  caller_phone_e164: z.string().nullable().optional(),
+  caller_name: z.string().nullable().optional(),
+  started_at: z.string().nullable().optional(),
+  ended_at: z.string().nullable().optional(),
+  duration_seconds: z.number().nullable().optional(),
+  outcome: z.string().nullable().optional(),
+  summary: z.string().nullable().optional(),
 });
 export type RealCall = z.infer<typeof RealCallSchema>;
 
-export const RealCallDetailSchema = z.object({
-  id: Uuid,
-  status: z.string(),
+export const RealCallDetailSchema = RealCallSchema.extend({
   transcript: z.string().nullable().optional(),
-  outcome: z.string().nullable().optional(),
 });
 export type RealCallDetail = z.infer<typeof RealCallDetailSchema>;
 

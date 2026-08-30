@@ -1,5 +1,5 @@
-import type { OverviewData, ActivityPoint } from "@/lib/types";
-import type { RealOverview } from "./schemas";
+import type { OverviewData, ActivityPoint, Call, CallStatus } from "@/lib/types";
+import type { RealCall, RealCallDetail, RealOverview } from "./schemas";
 
 function pct(value: number | null): string {
   return value == null ? "—" : `${value}%`;
@@ -61,4 +61,51 @@ export function mapRealOverview(real: RealOverview): OverviewData {
     attention: [],
     liveCalls: [],
   };
+}
+
+const CALL_STATUS_MAP: Record<string, CallStatus> = {
+  ENDED: "completed",
+  FAILED: "failed",
+  MISSED: "missed",
+  VOICEMAIL: "voicemail",
+  TRANSFERRED: "transferred",
+  RINGING: "live",
+  ACTIVE: "live",
+  TRANSFERRING: "live",
+  ENDING: "live",
+};
+
+export function mapCallStatus(status: string): CallStatus {
+  return CALL_STATUS_MAP[status] ?? "completed";
+}
+
+export function mapRealCall(real: RealCall): Call {
+  return {
+    id: real.id,
+    callerName: real.caller_name ?? "Unknown caller",
+    callerPhone: real.caller_phone_e164 ?? "",
+    direction: real.direction === "outbound" ? "outbound" : "inbound",
+    status: mapCallStatus(real.status),
+    intent: real.outcome ?? "General question",
+    sentiment: "neutral",
+    durationSec: real.duration_seconds ?? 0,
+    startedAt: real.started_at ?? undefined,
+    summary: real.summary ?? "",
+    outcomeLabel: real.outcome ?? undefined,
+    transcript: [],
+    events: [],
+    actions: [],
+    tags: [],
+    waveform: [],
+  };
+}
+
+export function mapRealCallDetail(real: RealCallDetail): Call {
+  const call = mapRealCall(real);
+  if (real.transcript) {
+    call.transcript = [
+      { id: "t0", speaker: "ai", text: real.transcript, startMs: 0, endMs: 1000 },
+    ];
+  }
+  return call;
 }

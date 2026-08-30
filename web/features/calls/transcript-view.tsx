@@ -39,6 +39,8 @@ export function TranscriptView({
     );
   }
 
+  const callStartMs = call.startedAt ? new Date(call.startedAt).getTime() : 0;
+
   return (
     <div className="space-y-4 px-5 pb-6">
       {call.transcript.map((seg, i) => {
@@ -60,7 +62,7 @@ export function TranscriptView({
                 active ? "text-primary" : "text-muted-foreground/60",
               )}
             >
-              {formatTime(new Date(new Date(call.startedAt).getTime() + seg.startMs).toISOString())}
+              {formatTime(new Date(callStartMs + seg.startMs).toISOString())}
             </span>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">

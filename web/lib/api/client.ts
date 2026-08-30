@@ -80,7 +80,7 @@ export const api = {
           c.intent.toLowerCase().includes(q),
       );
     }
-    items.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    items.sort((a, b) => (b.startedAt ?? "").localeCompare(a.startedAt ?? ""));
     return { items, total: items.length };
   },
 

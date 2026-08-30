@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  RealCallDetailSchema,
   RealCallSchema,
   RealUsageSummarySchema,
   listSchema,
@@ -13,7 +14,6 @@ describe("runtime schemas", () => {
       id: "b1300229-0512-4423-89bc-3d121b000549",
       provider_call_id: "01a01acd",
       status: "ENDED",
-      transcript: "AI: hi",
     });
     expect(result.status).toBe("ENDED");
   });
@@ -24,9 +24,9 @@ describe("runtime schemas", () => {
     ).toThrow();
   });
 
-  it("accepts a call with null transcript", () => {
+  it("accepts a call detail with null transcript", () => {
     expect(
-      RealCallSchema.parse({ id: "b1300229-0512-4423-89bc-3d121b000549", status: "ENDED", transcript: null })
+      RealCallDetailSchema.parse({ id: "b1300229-0512-4423-89bc-3d121b000549", status: "ENDED", transcript: null })
         .transcript,
     ).toBeNull();
   });

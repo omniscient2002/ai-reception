@@ -181,7 +181,7 @@ function CustomerView({ call }: { call: Call }) {
         <LabelValue label="Lifetime value" value={c.value} />
         <LabelValue
           label="Last contact"
-          value={c.isNew ? "Today" : formatTime(call.startedAt)}
+          value={c.isNew ? "Today" : call.startedAt ? formatTime(call.startedAt) : "—"}
         />
       </dl>
     </div>

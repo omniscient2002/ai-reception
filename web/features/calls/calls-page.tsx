@@ -5,7 +5,9 @@ import { useSearchParams } from "next/navigation";
 import { PhoneIncoming, Search, SlidersHorizontal, X } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api } from "@/lib/api/client";
+import { api, realApi } from "@/lib/api/client";
+import { mapRealCall, mapRealCallDetail } from "@/lib/api/mappers";
+import { env } from "@/lib/env";
 import type { Call, CallStatus, Sentiment } from "@/lib/types";
 import { formatDuration, formatPhone, formatRelative } from "@/lib/format";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
@@ -98,7 +100,7 @@ function CallRow({
           {formatDuration(call.durationSec)}
         </span>
         <span className="hidden w-24 text-right text-[12px] text-muted-foreground lg:block">
-          {formatRelative(call.startedAt)}
+          {call.startedAt ? formatRelative(call.startedAt) : "—"}
         </span>
       </div>
     </button>
@@ -107,9 +109,7 @@ function CallRow({
 
 export function CallsPage() {
   const searchParams = useSearchParams();
-  const [data, setData] = React.useState<{ calls: Call[]; key: string } | null>(
-    null,
-  );
+  const [raw, setRaw] = React.useState<Call[] | null>(null);
   const [query, setQuery] = React.useState("");
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
   const [status, setStatus] = React.useState<CallStatus | "all">("all");
@@ -122,33 +122,46 @@ export function CallsPage() {
     return () => window.clearTimeout(t);
   }, [query]);
 
-  const filters = React.useMemo(
-    () => ({
-      status,
-      intent: intent === "all" ? undefined : intent,
-      sentiment: sentiment === "all" ? undefined : sentiment,
-      query: debouncedQuery,
-    }),
-    [status, intent, sentiment, debouncedQuery],
-  );
-  const filterKey = `${status}|${intent}|${sentiment}|${debouncedQuery}`;
-  const loading = data === null || data.key !== filterKey;
-  const calls = data?.key === filterKey ? data.calls : [];
-
   React.useEffect(() => {
     let active = true;
-    api.getCalls(filters).then((page) => {
-      if (active) setData({ calls: page.items, key: filterKey });
+    const load = env.isLive
+      ? () => realApi.listCalls(500).then((r) => r.items.map(mapRealCall))
+      : () => api.getCalls().then((p) => p.items);
+    load().then((items) => {
+      if (active) setRaw(items);
     });
     return () => {
       active = false;
     };
-  }, [filters, filterKey]);
+  }, []);
+
+  const calls = React.useMemo(() => {
+    if (!raw) return null;
+    let items = raw;
+    if (status !== "all") items = items.filter((c) => c.status === status);
+    if (intent !== "all") items = items.filter((c) => c.intent === intent);
+    if (sentiment !== "all") items = items.filter((c) => c.sentiment === sentiment);
+    if (debouncedQuery) {
+      const q = debouncedQuery.toLowerCase();
+      items = items.filter(
+        (c) =>
+          c.callerName.toLowerCase().includes(q) ||
+          c.callerPhone.toLowerCase().includes(q) ||
+          c.intent.toLowerCase().includes(q),
+      );
+    }
+    return items;
+  }, [raw, status, intent, sentiment, debouncedQuery]);
+
+  const loading = calls === null;
 
   React.useEffect(() => {
     const id = searchParams.get("call");
     if (id) {
-      api.getCall(id).then((c) => {
+      const load = env.isLive
+        ? () => realApi.getCall(id).then(mapRealCallDetail)
+        : () => api.getCall(id);
+      load().then((c) => {
         if (c) setSelected(c);
       });
     }
@@ -181,7 +194,7 @@ export function CallsPage() {
           />
         </div>
 
-        <Select value={intent} onValueChange={setIntent}>
+        <Select value={intent} onValueChange={setIntent} disabled={env.isLive}>
           <SelectTrigger className="w-[170px]">
             <SlidersHorizontal className="size-3.5 text-muted-foreground" />
             <SelectValue placeholder="Intent" />
@@ -199,6 +212,7 @@ export function CallsPage() {
         <Select
           value={sentiment}
           onValueChange={(v) => setSentiment(v as Sentiment | "all")}
+          disabled={env.isLive}
         >
           <SelectTrigger className="w-[140px]">
             <SelectValue placeholder="Sentiment" />

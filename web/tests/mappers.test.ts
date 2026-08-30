@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mapRealOverview } from "@/lib/api/mappers";
+import { mapCallStatus, mapRealCall, mapRealCallDetail, mapRealOverview } from "@/lib/api/mappers";
 
 describe("mapRealOverview", () => {
   it("maps a real overview read model to the frontend shape", () => {
@@ -41,5 +41,54 @@ describe("mapRealOverview", () => {
     });
     expect(out.kpis[1]!.value).toBe("—");
     expect(out.kpis[0]!.delta).toBe(0);
+  });
+});
+
+describe("mapCallStatus", () => {
+  it("maps backend status strings to frontend status", () => {
+    expect(mapCallStatus("ENDED")).toBe("completed");
+    expect(mapCallStatus("FAILED")).toBe("failed");
+    expect(mapCallStatus("ACTIVE")).toBe("live");
+    expect(mapCallStatus("TRANSFERRING")).toBe("live");
+    expect(mapCallStatus("RINGING")).toBe("live");
+    expect(mapCallStatus("UNKNOWN")).toBe("completed");
+  });
+});
+
+describe("mapRealCall", () => {
+  it("maps a real call to the frontend call shape", () => {
+    const out = mapRealCall({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      status: "ENDED",
+      direction: "inbound",
+      caller_phone_e164: "+919845011223",
+      caller_name: "Sarah Johnson",
+      started_at: "2026-08-30T10:00:00Z",
+      duration_seconds: 42,
+      outcome: "appointment_booked",
+      summary: "Booked a checkup",
+    });
+    expect(out.callerName).toBe("Sarah Johnson");
+    expect(out.status).toBe("completed");
+    expect(out.durationSec).toBe(42);
+    expect(out.startedAt).toBe("2026-08-30T10:00:00Z");
+    expect(out.transcript).toEqual([]);
+  });
+
+  it("handles missing caller identity and null started_at", () => {
+    const out = mapRealCall({ id: "b1300229-0512-4423-89bc-3d121b000549", status: "RINGING" });
+    expect(out.callerName).toBe("Unknown caller");
+    expect(out.status).toBe("live");
+    expect(out.startedAt).toBeUndefined();
+  });
+
+  it("maps a detail with transcript into a single segment", () => {
+    const out = mapRealCallDetail({
+      id: "b1300229-0512-4423-89bc-3d121b000549",
+      status: "ENDED",
+      transcript: "AI: hi",
+    });
+    expect(out.transcript).toHaveLength(1);
+    expect(out.transcript[0]!.text).toBe("AI: hi");
   });
 });
