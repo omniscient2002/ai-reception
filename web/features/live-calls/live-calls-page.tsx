@@ -10,8 +10,9 @@ import {
 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { api, realApi } from "@/lib/api/client";
+import { api } from "@/lib/api/client";
 import { mapRealLiveCall } from "@/lib/api/mappers";
+import { RealLiveSnapshotSchema } from "@/lib/api/schemas";
 import { env } from "@/lib/env";
 import type { LiveCallDetail } from "@/lib/types";
 import { formatDurationShort, formatPhone } from "@/lib/format";
@@ -25,6 +26,8 @@ const stateConfig = {
   ai_listening: { icon: Mic, label: "AI listening", cls: "text-success animate-pulse-dot" },
   ai_processing: { icon: Loader2, label: "AI processing", cls: "text-muted-foreground animate-spin" },
 } as const;
+
+type ConnectionState = "connecting" | "open" | "reconnecting";
 
 function useNow(intervalMs = 1000) {
   const [now, setNow] = React.useState(() => Date.now());
@@ -40,33 +43,47 @@ export function LiveCallsPage() {
     items: LiveCallDetail[];
     at: number;
   } | null>(null);
+  const [connection, setConnection] = React.useState<ConnectionState>("connecting");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
   const now = useNow(1000);
 
-  const fetchCalls = React.useCallback(async () => {
-    const items = env.isLive
-      ? (await realApi.listLiveCalls()).items.map(mapRealLiveCall)
-      : await api.getLiveCallDetails();
-    return items;
-  }, []);
-
   React.useEffect(() => {
     let active = true;
-    const load = async () => {
-      const items = await fetchCalls();
-      if (!active) return;
+
+    if (!env.isLive) {
+      api.getLiveCallDetails().then((items) => {
+        if (active) {
+          setSnapshot({ items, at: Date.now() });
+          setSelectedId((prev) => prev ?? items[0]?.id ?? null);
+          setConnection("open");
+        }
+      });
+      return () => {
+        active = false;
+      };
+    }
+
+    const es = new EventSource("/api/bff/v1/admin/live/stream");
+    es.onopen = () => setConnection("open");
+    es.onerror = () => setConnection("reconnecting");
+    es.onmessage = (event) => {
+      let data: unknown;
+      try {
+        data = JSON.parse(event.data);
+      } catch {
+        return;
+      }
+      const parsed = RealLiveSnapshotSchema.safeParse(data);
+      if (!parsed.success) return;
+      const items = parsed.data.items.map(mapRealLiveCall);
       setSnapshot({ items, at: Date.now() });
       setSelectedId((prev) => prev ?? items[0]?.id ?? null);
     };
-    load();
-    const t = window.setInterval(() => {
-      if (env.isLive) load();
-    }, 3000);
     return () => {
       active = false;
-      window.clearInterval(t);
+      es.close();
     };
-  }, [fetchCalls]);
+  }, []);
 
   const calls = snapshot?.items ?? null;
   const selected = calls?.find((c) => c.id === selectedId) ?? null;
@@ -87,8 +104,20 @@ export function LiveCallsPage() {
         <div className="border-b border-border px-4 py-3">
           <div className="flex items-center gap-2">
             <h1 className="text-[15px] font-semibold text-foreground">Live calls</h1>
-            <span className="flex items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success">
-              <StatusDot tone="success" pulse /> {calls?.length ?? 0} now
+            <span
+              className={cn(
+                "flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium",
+                connection === "open"
+                  ? "bg-success/10 text-success"
+                  : "bg-warning/15 text-warning-foreground",
+              )}
+            >
+              <StatusDot tone={connection === "open" ? "success" : "warning"} pulse />
+              {connection === "open"
+                ? `${calls?.length ?? 0} now`
+                : connection === "reconnecting"
+                  ? "Reconnecting"
+                  : "Connecting"}
             </span>
           </div>
         </div>

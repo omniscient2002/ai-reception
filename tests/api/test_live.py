@@ -1,3 +1,5 @@
+import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -78,3 +80,28 @@ async def test_live_is_tenant_scoped(session, client, make_api_key):
     response = await client.get("/v1/admin/live", headers={"X-Admin-Key": key_b["plaintext"]})
     assert response.status_code == 200
     assert response.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_live_stream_emits_snapshot(session, client, make_api_key):
+    from receptionist.api.routes.live import _stream_events
+
+    tenant, agent = await _make_tenant(session, "StreamA")
+    await _make_call(session, tenant, agent, "ACTIVE", "+919845011223", "Sarah Johnson", minutes_ago=1)
+    await session.commit()
+
+    stream = _stream_events(tenant.id)
+    try:
+        first = await asyncio.wait_for(anext(stream), timeout=10)
+        payload = json.loads(first[len("data:"):])
+        assert payload["type"] == "snapshot"
+        assert len(payload["items"]) == 1
+        assert payload["items"][0]["caller_name"] == "Sarah Johnson"
+    finally:
+        await stream.aclose()
+
+
+@pytest.mark.asyncio
+async def test_live_stream_requires_key(client):
+    async with client.stream("GET", "/v1/admin/live/stream") as resp:
+        assert resp.status_code == 401

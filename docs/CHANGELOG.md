@@ -5,6 +5,25 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Realtime SSE (Phase B)
+
+True server-push replaces 3s polling for the Live screen.
+
+- **Backend (VERIFIED)** — `GET /v1/admin/live/stream` (SSE, `text/event-stream`), tenant-scoped and
+  authenticated, emits `snapshot` events every 2s from the authoritative live-call query. Extracted
+  `_stream_events` generator for direct testing. `tests/api/test_live.py` (2 new: snapshot emission,
+  401) — full `tests/api` 53 passed; `ruff` + `mypy --strict` clean.
+- **BFF (VERIFIED)** — `/api/bff/[...path]` now streams `text/event-stream` responses through
+  (auth header attached from the HttpOnly cookie). Verified end-to-end: login → BFF SSE stream
+  returns live snapshots.
+- **Frontend (VERIFIED)** — Live page subscribes via `EventSource`, validates each snapshot with
+  `RealLiveSnapshotSchema` (Zod), tracks `connecting/open/reconnecting` and renders an honest
+  "Reconnecting" state instead of a stale green "Live". Snapshot model is self-reconciling on
+  reconnect. Vitest 43 passed; `lint`/`typecheck`/`build` clean.
+
+Remaining realtime gap: snapshots are server-push but not event-delta (no Redis pub/sub from
+AgentStream sessions yet); transcript deltas still pending that wiring.
+
 ## 2026-08-30 — Inbox read model + PRC-1 readiness report
 
 - **Inbox backend (VERIFIED)** — `GET /v1/admin/conversations` (+ `/{id}` detail with messages +

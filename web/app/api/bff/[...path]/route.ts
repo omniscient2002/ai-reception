@@ -41,11 +41,23 @@ async function proxy(req: NextRequest, path: string[]) {
     body,
   });
 
+  const responseContentType = upstream.headers.get("content-type") ?? "application/json";
+  if (responseContentType.includes("text/event-stream")) {
+    return new NextResponse(upstream.body, {
+      status: upstream.status,
+      headers: {
+        "Content-Type": responseContentType,
+        "Cache-Control": "no-cache",
+        "X-Request-ID": requestId,
+      },
+    });
+  }
+
   const text = await upstream.text();
   return new NextResponse(text, {
     status: upstream.status,
     headers: {
-      "Content-Type": upstream.headers.get("content-type") ?? "application/json",
+      "Content-Type": responseContentType,
       "X-Request-ID": requestId,
     },
   });

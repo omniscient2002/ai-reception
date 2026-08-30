@@ -63,6 +63,12 @@ export const RealLiveCallSchema = z.object({
 });
 export type RealLiveCall = z.infer<typeof RealLiveCallSchema>;
 
+export const RealLiveSnapshotSchema = z.object({
+  type: z.literal("snapshot"),
+  items: z.array(RealLiveCallSchema),
+});
+export type RealLiveSnapshot = z.infer<typeof RealLiveSnapshotSchema>;
+
 export const RealConversationSchema = z.object({
   id: Uuid,
   customer_name: z.string().nullable().optional(),
