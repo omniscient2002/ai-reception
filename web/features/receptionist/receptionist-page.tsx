@@ -1,0 +1,243 @@
+"use client";
+
+import * as React from "react";
+import { toast } from "sonner";
+import { Check, Play, TestTube } from "lucide-react";
+
+import { cn } from "@/lib/utils";
+import { api } from "@/lib/api/client";
+import type { ReceptionistConfig } from "@/lib/types";
+import { useReceptionist } from "@/components/layout/receptionist-status";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { StatusDot } from "@/components/ui/status-dot";
+import { Switch } from "@/components/ui/switch";
+import { Separator } from "@/components/ui/separator";
+import { TestExperience } from "./test-experience";
+
+export function ReceptionistPage() {
+  const [config, setConfig] = React.useState<ReceptionistConfig | null>(null);
+  const [skills, setSkills] = React.useState<Record<string, boolean>>({});
+  const [languages, setLanguages] = React.useState<Record<string, boolean>>({});
+  const [testOpen, setTestOpen] = React.useState(false);
+  const { status } = useReceptionist();
+
+  React.useEffect(() => {
+    let active = true;
+    api.getReceptionistConfig().then((c) => {
+      if (active) {
+        setConfig(c);
+        setSkills(Object.fromEntries(c.skills.map((s) => [s.id, s.enabled])));
+        setLanguages(Object.fromEntries(c.languages.map((l) => [l.code, l.enabled])));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  if (!config) {
+    return (
+      <div className="mx-auto max-w-[1200px] space-y-4 p-6">
+        <Skeleton className="h-9 w-56" />
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-[180px] rounded-xl" />
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mx-auto max-w-[1200px] p-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex size-11 items-center justify-center rounded-xl bg-primary/10 text-lg font-semibold text-primary">
+            {config.name.charAt(0)}
+          </span>
+          <div>
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">
+              {config.name}
+            </h1>
+            <p className="flex items-center gap-1.5 text-[13px] text-muted-foreground">
+              <StatusDot tone={status === "live" ? "success" : "warning"} pulse={status === "live"} />
+              <span className="capitalize">{status}</span>
+            </p>
+          </div>
+        </div>
+        <Button className="gap-1.5" onClick={() => setTestOpen(true)}>
+          <TestTube className="size-4" /> Test receptionist
+        </Button>
+      </div>
+
+      <div className="mt-6 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Personality</CardTitle>
+            <p className="text-xs text-muted-foreground">How Asha speaks to callers</p>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {config.personality.map((p) => (
+                <Badge key={p} variant="secondary" className="gap-1.5 px-2.5 py-1">
+                  <Check className="size-3" /> {p}
+                </Badge>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Voice</CardTitle>
+            <p className="text-xs text-muted-foreground">The voice callers hear</p>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-center gap-3">
+              <button
+                onClick={() => toast.success("Playing voice preview")}
+                className="flex size-10 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm transition-transform hover:scale-105"
+                aria-label="Play voice preview"
+              >
+                <Play className="size-4 translate-x-px" fill="currentColor" />
+              </button>
+              <div>
+                <div className="text-[14px] font-semibold text-foreground">{config.voice.name}</div>
+                <div className="text-[12px] text-muted-foreground">
+                  {config.voice.language} — {config.voice.gender === "female" ? "Female" : "Male"}
+                </div>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Languages</CardTitle>
+            <p className="text-xs text-muted-foreground">Languages Asha can speak</p>
+          </CardHeader>
+          <CardContent>
+            <div className="flex flex-wrap gap-2">
+              {config.languages.map((l) => {
+                const on = languages[l.code] ?? l.enabled;
+                return (
+                  <button
+                    key={l.code}
+                    onClick={() => setLanguages((prev) => ({ ...prev, [l.code]: !on }))}
+                    className={cn(
+                      "flex items-center gap-2 rounded-lg border px-3 py-1.5 text-[13px] font-medium transition-colors",
+                      on
+                        ? "border-primary/30 bg-primary/5 text-foreground"
+                        : "border-border text-muted-foreground",
+                    )}
+                  >
+                    {on && <Check className="size-3.5 text-primary" />}
+                    {l.label}
+                  </button>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Skills</CardTitle>
+            <p className="text-xs text-muted-foreground">What Asha can do</p>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-1">
+              {config.skills.map((s) => (
+                <div key={s.id} className="flex items-center justify-between py-1">
+                  <span className="flex items-center gap-2 text-[13px] text-foreground">
+                    <Check className="size-3.5 text-success" />
+                    {s.label}
+                  </span>
+                  <Switch
+                    checked={skills[s.id] ?? s.enabled}
+                    onCheckedChange={(v) => setSkills((prev) => ({ ...prev, [s.id]: v }))}
+                  />
+                </div>
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card className="mt-4">
+        <CardHeader>
+          <CardTitle>Business hours</CardTitle>
+          <p className="text-xs text-muted-foreground">When Asha answers calls</p>
+        </CardHeader>
+        <CardContent>
+          <div className="space-y-1">
+            {config.businessHours.map((day, i) => (
+              <div key={day.day}>
+                {i > 0 && <Separator className="my-1" />}
+                <div className="flex items-center gap-4 py-1.5">
+                  <span className="w-24 text-[13px] font-medium text-foreground">{day.day}</span>
+                  {day.open ? (
+                    <span className="flex flex-wrap gap-1.5">
+                      {day.ranges.map((r, j) => (
+                        <Badge key={j} variant="secondary" className="tnum">
+                          {r.start} – {r.end}
+                        </Badge>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className="text-[13px] text-muted-foreground">Closed</span>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </CardContent>
+      </Card>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Transfer rules</CardTitle>
+            <p className="text-xs text-muted-foreground">When Asha hands off to a human</p>
+          </CardHeader>
+          <CardContent>
+            <ul className="space-y-2">
+              {config.transferRules.map((rule) => (
+                <li key={rule} className="flex items-start gap-2 text-[13px] text-foreground/90">
+                  <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-primary" />
+                  {rule}
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>After-hours behaviour</CardTitle>
+            <p className="text-xs text-muted-foreground">When the clinic is closed</p>
+          </CardHeader>
+          <CardContent>
+            <div className="rounded-lg border border-border bg-secondary/30 p-3">
+              <div className="text-[13px] font-semibold text-foreground">
+                {config.afterHours.behavior}
+              </div>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {config.afterHours.actions.map((a) => (
+                  <Badge key={a} variant="outline" className="text-[12px]">
+                    {a}
+                  </Badge>
+                ))}
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <TestExperience open={testOpen} onOpenChange={setTestOpen} />
+    </div>
+  );
+}

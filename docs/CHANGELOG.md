@@ -5,6 +5,34 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-30 — Premium SaaS frontend (Foundation + Overview + Calls)
+
+New `web/` app (Next.js 16 + TypeScript + Tailwind + shadcn-style UI + Framer Motion + Lucide +
+Recharts + Sonner). First deliverable of the product frontend spec (docs prompt §1–64).
+
+- **Scope (VERIFIED)** — app shell (persistent 248px sidebar + header + ⌘K command palette +
+  toasts + keyboard shortcuts), Overview dashboard (KPI row, call-activity chart with Today/7d/30d,
+  "What your receptionist did", "Needs your attention", "Live now"), Calls (filterable/searchable
+  list + call-detail drawer with Overview/Transcript/Timeline/Actions/Customer tabs and a waveform
+  audio player with transcript sync), Customers (lightweight CRM + detail drawer), Appointments
+  (day/week/month calendar + detail panel), Inbox (3-column conversation workspace + customer
+  context), Knowledge (sources + unanswered-questions loop), Analytics (business + AI-quality),
+  Receptionist (personality/voice/languages/skills/business-hours/transfer/after-hours config +
+  simulated test experience with score/issues), and Automations (trigger→action workflow builder).
+  Remaining sections (Integrations, Phone numbers, Team, Billing, Settings) are "coming soon"
+  placeholders.
+- **Design system (VERIFIED)** — centralised tokens in `app/globals.css` (teal brand accent, neutral
+  surfaces, semantic success/warning/error, dark-mode variables, radius/motion/shadows); reusable
+  primitives in `components/ui`.
+- **Data layer (UNVERIFIED against backend)** — `lib/api/client.ts` exposes a typed async client
+  backed by realistic mock data (`lib/api/mock.ts`, aligned to the `SmileCare Dental` seed: agent
+  "Asha", Dr. Mehta / Dr. Rao, seed services/prices). NOT yet wired to `/v1/admin` — swap the mock
+  implementation for HTTP later; the existing `/v1/admin` surface (appointments/calls/customers/
+  usage/tool-executions) is far narrower than the UI requires.
+- **Verification (VERIFIED)** — `npm run lint`, `npm run typecheck`, `npm run build` all clean;
+  production server smoke-tested (all 11 routes 200, unknown 404).
+- **Run** — `cd web && npm run dev` (or `npm run build && npm run start`). No backend dependency.
+
 ## 2026-08-30 — "Plivo-level" voice polish (Phases 0–6)
 
 Multi-phase pass to close the gap toward a Plivo-class agent. All unit (552) + db/integration/api
