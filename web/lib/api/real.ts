@@ -17,6 +17,7 @@ import {
   RealReceptionistVersionSchema,
   RealSettingsSchema,
   RealTeamMemberSchema,
+  RealTestRunSchema,
   RealToolExecutionSchema,
   RealUsageSummarySchema,
   listSchema,
@@ -38,6 +39,7 @@ import {
   type RealReceptionistVersion,
   type RealSettings,
   type RealTeamMember,
+  type RealTestRun,
   type RealToolExecution,
   type RealUsageSummary,
 } from "./schemas";
@@ -174,6 +176,37 @@ export const realApi = {
       method: "POST",
     });
     return parseOrThrow(RealReceptionistVersionSchema, data);
+  },
+
+  async createReceptionistTestRun(body: {
+    version_id: string;
+    scenario_id: string;
+    input?: string;
+    idempotency_key?: string;
+  }): Promise<RealTestRun> {
+    const data = await request<unknown>(`${BASE}/receptionist/test-runs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    return parseOrThrow(RealTestRunSchema, data);
+  },
+
+  async listReceptionistTestRuns(): Promise<ListResult<RealTestRun>> {
+    const data = await request<unknown>(`${BASE}/receptionist/test-runs`);
+    return parseOrThrow(listSchema(RealTestRunSchema), data);
+  },
+
+  async getReceptionistTestRun(id: string): Promise<RealTestRun> {
+    const data = await request<unknown>(`${BASE}/receptionist/test-runs/${id}`);
+    return parseOrThrow(RealTestRunSchema, data);
+  },
+
+  async cancelReceptionistTestRun(id: string): Promise<RealTestRun> {
+    const data = await request<unknown>(`${BASE}/receptionist/test-runs/${id}/cancel`, {
+      method: "POST",
+    });
+    return parseOrThrow(RealTestRunSchema, data);
   },
 
   async listToolExecutions(limit = 100): Promise<ListResult<RealToolExecution>> {

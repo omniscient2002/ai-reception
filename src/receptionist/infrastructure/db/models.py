@@ -399,3 +399,21 @@ class ReceptionistVersion(Base):
     created_by: Mapped[str | None]
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReceptionistTestRun(Base):
+    __tablename__ = "receptionist_test_runs"
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, server_default=text("gen_random_uuid()"))
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    receptionist_version_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True))
+    scenario_id: Mapped[str]
+    input: Mapped[str | None]
+    status: Mapped[str] = mapped_column(server_default="QUEUED")
+    error_code: Mapped[str | None]
+    error_message: Mapped[str | None]
+    result: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
+    idempotency_key: Mapped[str]
+    created_by: Mapped[str | None]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=text("now()"))
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

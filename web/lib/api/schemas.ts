@@ -183,6 +183,42 @@ export const RealReceptionistVersionSchema = z.object({
 });
 export type RealReceptionistVersion = z.infer<typeof RealReceptionistVersionSchema>;
 
+export const RealTestResultSchema = z.object({
+  overall: z.string(),
+  score: z.number(),
+  checks: z.array(
+    z.object({
+      name: z.string(),
+      status: z.string(),
+      expected: z.unknown().optional(),
+      actual: z.unknown().optional(),
+    }),
+  ),
+  latency_ms: z.number().optional(),
+  scenario: z.string().optional(),
+  summary: z.string().optional(),
+  transcript: z.array(z.object({ speaker: z.string(), text: z.string() })).optional(),
+  actions: z.array(z.object({ tool: z.string(), arguments: z.string().optional() })).optional(),
+  guarded: z.boolean().optional(),
+  execution_mode: z.string().optional(),
+});
+export type RealTestResult = z.infer<typeof RealTestResultSchema>;
+
+export const RealTestRunSchema = z.object({
+  id: Uuid,
+  receptionist_version_id: Uuid,
+  scenario_id: z.string(),
+  input: z.string().nullable().optional(),
+  status: z.string(),
+  error_code: z.string().nullable().optional(),
+  error_message: z.string().nullable().optional(),
+  result: RealTestResultSchema.nullable().optional(),
+  created_at: z.string().nullable().optional(),
+  started_at: z.string().nullable().optional(),
+  completed_at: z.string().nullable().optional(),
+});
+export type RealTestRun = z.infer<typeof RealTestRunSchema>;
+
 export const RealAnalyticsSchema = z.object({
   period_days: z.number(),
   calls_total: z.number(),

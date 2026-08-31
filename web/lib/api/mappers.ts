@@ -20,6 +20,7 @@ import type {
   SettingsData,
   Integration,
   ReceptionistConfig,
+  TestResult,
 } from "@/lib/types";
 import { formatInr } from "@/lib/format";
 import type {
@@ -38,6 +39,7 @@ import type {
   RealReceptionistConfig,
   RealSettings,
   RealTeamMember,
+  RealTestResult,
 } from "./schemas";
 
 function pct(value: number | null): string {
@@ -412,5 +414,26 @@ export function mapRealReceptionistConfig(real: RealReceptionistConfig): Recepti
     })),
     transferRules: real.handoff_number ? [`Transfer to ${real.handoff_number}`] : [],
     afterHours: { behavior: "Take a message", actions: [] },
+  };
+}
+
+export function mapRealTestResultToTestResult(real: RealTestResult): TestResult {
+  return {
+    score: real.score,
+    summary: real.summary ?? "",
+    checks: real.checks.map((c) => ({ label: c.name, passed: c.status === "PASS" })),
+    issues: real.checks
+      .filter((c) => c.status !== "PASS")
+      .map((c) => ({
+        title: c.name,
+        detail: typeof c.actual === "string" ? c.actual : JSON.stringify(c.actual ?? c.expected ?? ""),
+      })),
+    transcript: (real.transcript ?? []).map((t, i) => ({
+      id: `t${i}`,
+      speaker: (t.speaker === "ai" ? "ai" : "caller") as "ai" | "caller",
+      text: t.text,
+      startMs: i * 1000,
+      endMs: i * 1000 + 1000,
+    })),
   };
 }

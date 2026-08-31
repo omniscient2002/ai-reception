@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { api, realApi } from "@/lib/api/client";
 import { mapRealReceptionistConfig } from "@/lib/api/mappers";
 import { env } from "@/lib/env";
-import type { RealReceptionistVersion } from "@/lib/api/schemas";
+import type { RealReceptionistVersion, RealTestRun } from "@/lib/api/schemas";
 import type { ReceptionistConfig } from "@/lib/types";
 import { formatRelative } from "@/lib/format";
 import { useReceptionist } from "@/components/layout/receptionist-status";
@@ -27,11 +27,31 @@ const versionBadge: Record<string, { label: string; badge: "success" | "warning"
   ARCHIVED: { label: "Archived", badge: "muted" },
 };
 
+const testStatusBadge: Record<string, { label: string; badge: "success" | "warning" | "destructive" | "muted" | "secondary" }> = {
+  QUEUED: { label: "Queued", badge: "warning" },
+  RUNNING: { label: "Running", badge: "secondary" },
+  COMPLETED: { label: "Completed", badge: "success" },
+  FAILED: { label: "Failed", badge: "destructive" },
+  CANCELLED: { label: "Cancelled", badge: "muted" },
+};
+
+const scenarioLabels: Record<string, string> = {
+  booking: "Appointment booking",
+  pricing: "Pricing question",
+  cancellation: "Cancellation",
+  reschedule: "Reschedule",
+  transfer: "Human transfer",
+  after_hours: "After hours",
+  unknown: "Unknown question",
+  custom: "Custom input",
+};
+
 export function ReceptionistPage() {
   const [config, setConfig] = React.useState<ReceptionistConfig | null>(null);
   const [skills, setSkills] = React.useState<Record<string, boolean>>({});
   const [languages, setLanguages] = React.useState<Record<string, boolean>>({});
   const [versions, setVersions] = React.useState<RealReceptionistVersion[] | null>(null);
+  const [testRuns, setTestRuns] = React.useState<RealTestRun[] | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [publishing, setPublishing] = React.useState(false);
   const [testOpen, setTestOpen] = React.useState(false);
@@ -59,11 +79,19 @@ export function ReceptionistPage() {
     setVersions(r.items);
   }, []);
 
+  const refreshTestRuns = React.useCallback(async () => {
+    const r = await realApi.listReceptionistTestRuns();
+    setTestRuns(r.items);
+  }, []);
+
   React.useEffect(() => {
     if (!env.isLive) return;
     let active = true;
     realApi.listReceptionistVersions().then((r) => {
       if (active) setVersions(r.items);
+    });
+    realApi.listReceptionistTestRuns().then((r) => {
+      if (active) setTestRuns(r.items);
     });
     return () => {
       active = false;
@@ -375,7 +403,54 @@ export function ReceptionistPage() {
         </Card>
       )}
 
-      <TestExperience open={testOpen} onOpenChange={setTestOpen} />
+      {env.isLive && (
+        <Card className="mt-4">
+          <CardHeader>
+            <CardTitle>Recent tests</CardTitle>
+            <p className="text-xs text-muted-foreground">
+              Results of receptionist test runs against specific versions.
+            </p>
+          </CardHeader>
+          <CardContent>
+            {!testRuns ? (
+              <Skeleton className="h-[48px] rounded-lg" />
+            ) : testRuns.length === 0 ? (
+              <p className="py-4 text-center text-[13px] text-muted-foreground">
+                No test runs yet.
+              </p>
+            ) : (
+              <div className="divide-y divide-border">
+                {testRuns.slice(0, 10).map((r) => {
+                  const meta = testStatusBadge[r.status] ?? testStatusBadge.QUEUED;
+                  return (
+                    <div key={r.id} className="flex items-center gap-3 py-2">
+                      <Badge variant={meta.badge}>{meta.label}</Badge>
+                      <span className="flex-1 truncate text-[13px] text-foreground">
+                        {scenarioLabels[r.scenario_id] ?? r.scenario_id}
+                      </span>
+                      {r.result && (
+                        <span className="text-[12px] font-medium text-muted-foreground tnum">
+                          {r.result.score}/100
+                        </span>
+                      )}
+                      <span className="text-[12px] text-muted-foreground">
+                        {r.created_at ? formatRelative(r.created_at) : "—"}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
+      <TestExperience
+        open={testOpen}
+        onOpenChange={setTestOpen}
+        versions={versions}
+        onCompleted={refreshTestRuns}
+      />
     </div>
   );
 }

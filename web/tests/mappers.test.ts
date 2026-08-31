@@ -17,6 +17,7 @@ import {
   mapRealPhoneNumber,
   mapRealReceptionistConfig,
   mapRealTeamMember,
+  mapRealTestResultToTestResult,
 } from "@/lib/api/mappers";
 
 describe("mapRealOverview", () => {
@@ -321,5 +322,25 @@ describe("workspace mappers", () => {
     });
     expect(out.connected).toBe(true);
     expect(out.name).toBe("Google");
+  });
+
+  it("maps a real test result", () => {
+    const out = mapRealTestResultToTestResult({
+      overall: "FAILED",
+      score: 50,
+      checks: [
+        { name: "response_produced", status: "PASS", expected: "a reply", actual: "hi" },
+        { name: "expected_tool_selected", status: "FAIL", expected: "check_availability", actual: [] },
+      ],
+      transcript: [
+        { speaker: "caller", text: "book please" },
+        { speaker: "ai", text: "sure" },
+      ],
+    });
+    expect(out.score).toBe(50);
+    expect(out.checks).toHaveLength(2);
+    expect(out.checks[1]!.passed).toBe(false);
+    expect(out.issues).toHaveLength(1);
+    expect(out.transcript).toHaveLength(2);
   });
 });

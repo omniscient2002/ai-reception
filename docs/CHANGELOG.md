@@ -5,6 +5,25 @@ and the changes made during the 2026-08-21 live-voice/booking session. Format:
 `What changed → Why → Evidence → Result` (summary; full rationale in `DECISIONS.md`, incidents in
 `INCIDENTS.md`).
 
+## 2026-08-31 — Receptionist test runner (Slice 2)
+
+- **Migration 0013 (VERIFIED)** — `receptionist_test_runs` (RLS + FORCE, tenant-scoped, idempotency
+  unique key, version/time indexes).
+- **Domain (VERIFIED)** — `receptionist_test_service.py` (scenarios, state machine QUEUED→RUNNING→
+  COMPLETED/FAILED/CANCELLED, idempotent create, version validation) + `receptionist_test_executor.py`
+  (renders the real `build_system_policy` from the exact version snapshot, runs `handle_turn` with a
+  timeout, deterministic checks, no side effects — test mode never executes tools).
+- **API (VERIFIED)** — `POST /test-runs`, `GET /test-runs`, `GET /test-runs/{id}`,
+  `POST /test-runs/{id}/cancel`, gated by new `receptionist:test` capability. Background executor
+  runs in-process (documented: not durable across API restarts).
+- **Frontend (VERIFIED)** — version picker + scenario/custom input + live polling → result
+  (score/checks/transcript) in the test modal; "Recent tests" history on the Receptionist page.
+- **Tests (VERIFIED)** — 6 API tests (create/list/idempotency/version-validation/tenant-isolation/
+  transitions) + 3 executor tests (LLM-unavailable → TEST_UNAVAILABLE, completes, timeout). Full
+  `tests/api` 72 passed; `ruff` + `mypy --strict` clean; vitest 49 passed; lint/typecheck/build clean.
+- **Live (VERIFIED)** — migration 0013 applied; create→QUEUED→(executor)→COMPLETED with a real
+  deterministic result from the live LLM.
+
 ## 2026-08-31 — Receptionist versioning (Slice 1)
 
 - **Migration 0012 (VERIFIED)** — `receptionist_versions` (tenant-scoped, RLS + `FORCE`, partial
